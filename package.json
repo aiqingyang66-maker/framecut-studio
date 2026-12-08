@@ -1,0 +1,41 @@
+{
+  "name": "framecut-studio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Windows AI video editing and motion graphics workspace",
+  "main": "build/main/index.cjs",
+  "engines": {"node": ">=22.12"},
+  "scripts": {
+    "build": "npm run typecheck && vite build && node scripts/build-main.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts",
+    "start": "electron .",
+    "package:win": "npm run build && electron-builder --win portable --x64"
+  },
+  "dependencies": {
+    "@resvg/resvg-js": "2.6.2",
+    "lucide-react": "^0.468.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.18.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.1.0",
+    "electron": "42.11.18",
+    "electron-builder": "^26.11.1",
+    "esbuild": "^0.25.12",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8"
+  },
+  "build": {
+    "appId": "studio.framecut.desktop",
+    "productName": "FrameCut Studio",
+    "directories": {"output": "release"},
+    "files": ["build/**/*", "package.json"],
+    "win": {"signAndEditExecutable": false}
+  }
+}

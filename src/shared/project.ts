@@ -1,0 +1,235 @@
+import { z } from 'zod'
+
+export const fps = 30
+export const frame = (seconds: number) => Math.round(seconds * fps) / fps
+export const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
+const seconds = z.number().min(0).max(86400)
+const id = z.string().uuid()
+export const transcriptSchema = z.object({
+  start: seconds, end: seconds, text: z.string().trim().min(1).max(6000),
+}).refine((item) => item.end > item.start)
+export const assetSchema = z.object({
+  id, path: z.string().min(1), name: z.string().min(1), duration: seconds, hasAudio: z.boolean(),
+  transcript: z.array(transcriptSchema),
+})
+const clipProps = {
+  from: seconds, to: seconds, speed: z.number().min(0.5).max(2),
+  volume: z.number().min(0).max(1),
+}
+export const clipSchema = z.object({ id, assetId: id, ...clipProps })
+  .refine(({ from, to, speed }) => to - from >= speed / fps - 1e-8)
+export const styleSchema = z.enum(['pop', 'slide', 'pulse', 'fade', 'none'])
+export const shapeSchema = z.enum(['text', 'badge', 'arrow'])
+export const soundSchema = z.enum(['ding', 'whoosh', 'hit'])
+const effectProps = {
+  start: seconds, duration: z.number().min(1 / fps).max(300),
+  text: z.string().trim().min(1).max(100), shape: shapeSchema, style: styleSchema,
+  x: z.number().min(0.05).max(0.95), y: z.number().min(0.05).max(0.95),
+  color: z.string().regex(/^#[0-9a-f]{6}$/i), size: z.number().min(14).max(190),
+}
+const soundProps = { start: seconds, preset: soundSchema, volume: z.number().min(0).max(1) }
+export const effectSchema = z.object({ id, ...effectProps })
+export const cueSchema = z.object({ id, ...soundProps })
+export const tracks = ['video', 'effects', 'sound', 'captions'] as const
+export const trackSchema = z.enum(tracks)
+export const projectSchema = z.object({
+  version: z.literal(1), title: z.string().trim().min(1).max(120),
+  aspect: z.enum(['16:9', '9:16']),
+  assets: z.array(assetSchema), clips: z.array(clipSchema), effects: z.array(effectSchema),
+  sounds: z.array(cueSchema), captions: z.boolean(), locked: z.array(trackSchema),
+})
+export type Project = z.infer<typeof projectSchema>
+export type Asset = z.infer<typeof assetSchema>
+export type Effect = z.infer<typeof effectSchema>
+export type Cue = z.infer<typeof cueSchema>
+export type Transcript = z.infer<typeof transcriptSchema>
+export type Track = z.infer<typeof trackSchema>
+
+export const freshProject = (): Project => ({
+  version: 1, title: '未命名工程', aspect: '16:9', assets: [], clips: [],
+  effects: [], sounds: [], captions: false, locked: [],
+})
+
+export const canvasSize = (project: Project) =>
+  project.aspect === '16:9' ? { width: 1280, height: 720 } : { width: 720, height: 1280 }
+
+export function clipLayout(project: Project) {
+  let cursor = 0
+  return project.clips.map((clip) => {
+    const startFrame = cursor
+    cursor += Math.max(1, Math.round((clip.to - clip.from) / clip.speed * fps))
+    return { ...clip, start: startFrame / fps, end: cursor / fps, frames: cursor - startFrame }
+  })
+}
+
+export function projectDuration(project: Project) {
+  return clipLayout(project).at(-1)?.end ?? 0
+}
+
+export function timelineTranscript(project: Project): Transcript[] {
+  return clipLayout(project).flatMap((clip) =>
+    (project.assets.find((asset) => asset.id === clip.assetId)?.transcript ?? []).flatMap((line) => {
+      const from = Math.max(line.start, clip.from)
+      const to = Math.min(line.end, clip.to)
+      if (to <= from) return []
+      const start = clip.start + (from - clip.from) / clip.speed
+      const end = Math.min(clip.end, clip.start + (to - clip.from) / clip.speed)
+      return end > start ? [{ start, end, text: line.text }] : []
+    }),
+  )
+}
+
+export function clipAt(project: Project, seconds: number) {
+  return clipLayout(project).find((clip) => seconds >= clip.start && seconds < clip.end)
+}
+
+export function readProject(value: unknown) {
+  const project = projectSchema.parse(value)
+  const assets = new Map(project.assets.map((asset) => [asset.id, asset]))
+  for (const collection of [project.assets, project.clips, project.effects, project.sounds]) {
+    if (new Set(collection.map((item) => item.id)).size !== collection.length) throw new Error('工程包含重复 ID')
+  }
+  for (const clip of project.clips) {
+    const asset = assets.get(clip.assetId)
+    if (!asset || clip.to > asset.duration + 1e-6) throw new Error('视频片段超出素材范围')
+  }
+  return project
+}
+
+export const commands = {
+  insert_clip: z.object({ assetId: id }),
+  split_clip: z.object({ id, time: seconds }),
+  edit_clip: z.object({ id, ...z.object(clipProps).partial().shape }),
+  delete_clip: z.object({ id }),
+  move_clip: z.object({ id, direction: z.enum(['earlier', 'later']) }),
+  add_effect: z.object(effectProps),
+  edit_effect: z.object({ id, ...z.object(effectProps).partial().shape }),
+  delete_effect: z.object({ id }),
+  add_sound: z.object(soundProps),
+  edit_sound: z.object({ id, ...z.object(soundProps).partial().shape }),
+  delete_sound: z.object({ id }),
+  set_captions: z.object({ enabled: z.boolean() }),
+} as const
+export type CommandName = keyof typeof commands
+
+const editableTrack: Record<CommandName, Track> = {
+  insert_clip: 'video', split_clip: 'video', edit_clip: 'video', delete_clip: 'video', move_clip: 'video',
+  add_effect: 'effects', edit_effect: 'effects', delete_effect: 'effects',
+  add_sound: 'sound', edit_sound: 'sound', delete_sound: 'sound', set_captions: 'captions',
+}
+
+function indexOf(items: { id: string }[], id: string) {
+  const index = items.findIndex((item) => item.id === id)
+  if (index < 0) throw new Error('找不到选中元素，请重新选择')
+  return index
+}
+
+export function applyCommand(project: Project, name: CommandName, input: unknown): Project {
+  if (project.locked.includes(editableTrack[name])) throw new Error('该轨道已锁定')
+  const next = structuredClone(project)
+  switch (name) {
+    case 'insert_clip': {
+      const { assetId } = commands.insert_clip.parse(input)
+      const asset = next.assets[indexOf(next.assets, assetId)]
+      next.clips.push({ id: crypto.randomUUID(), assetId, from: 0, to: asset.duration, speed: 1, volume: 1 })
+      break
+    }
+    case 'split_clip': {
+      const { id, time } = commands.split_clip.parse(input)
+      const index = indexOf(next.clips, id)
+      const clip = clipLayout(next)[index]
+      const cut = clip.from + (frame(time) - clip.start) * clip.speed
+      if (cut - clip.from < clip.speed / fps - 1e-8 || clip.to - cut < clip.speed / fps - 1e-8) {
+        throw new Error('请把播放头移到片段内部')
+      }
+      const original = next.clips[index]
+      next.clips.splice(index, 1, { ...original, to: cut }, { ...original, id: crypto.randomUUID(), from: cut })
+      break
+    }
+    case 'edit_clip': {
+      const data = commands.edit_clip.parse(input)
+      const index = indexOf(next.clips, data.id)
+      next.clips[index] = { ...next.clips[index], ...data }
+      break
+    }
+    case 'delete_clip': {
+      next.clips.splice(indexOf(next.clips, commands.delete_clip.parse(input).id), 1)
+      break
+    }
+    case 'move_clip': {
+      const { id, direction } = commands.move_clip.parse(input)
+      const index = indexOf(next.clips, id)
+      const target = index + (direction === 'earlier' ? -1 : 1)
+      if (target >= 0 && target < next.clips.length) {
+        const [clip] = next.clips.splice(index, 1)
+        next.clips.splice(target, 0, clip)
+      }
+      break
+    }
+    case 'add_effect': {
+      const data = commands.add_effect.parse(input)
+      if (data.start >= projectDuration(next)) throw new Error('动效起点超出了时间线')
+      next.effects.push({ id: crypto.randomUUID(), ...data, start: frame(data.start) })
+      break
+    }
+    case 'edit_effect': {
+      const data = commands.edit_effect.parse(input)
+      if (data.start !== undefined && data.start >= projectDuration(next)) throw new Error('动效起点超出了时间线')
+      const index = indexOf(next.effects, data.id)
+      next.effects[index] = { ...next.effects[index], ...data }
+      if (data.start !== undefined) next.effects[index].start = frame(data.start)
+      break
+    }
+    case 'delete_effect': {
+      next.effects.splice(indexOf(next.effects, commands.delete_effect.parse(input).id), 1)
+      break
+    }
+    case 'add_sound': {
+      const data = commands.add_sound.parse(input)
+      if (data.start >= projectDuration(next)) throw new Error('音效起点超出了时间线')
+      next.sounds.push({ id: crypto.randomUUID(), ...data, start: frame(data.start) })
+      break
+    }
+    case 'edit_sound': {
+      const data = commands.edit_sound.parse(input)
+      if (data.start !== undefined && data.start >= projectDuration(next)) throw new Error('音效起点超出了时间线')
+      const index = indexOf(next.sounds, data.id)
+      next.sounds[index] = { ...next.sounds[index], ...data }
+      if (data.start !== undefined) next.sounds[index].start = frame(data.start)
+      break
+    }
+    case 'delete_sound': {
+      next.sounds.splice(indexOf(next.sounds, commands.delete_sound.parse(input).id), 1)
+      break
+    }
+    case 'set_captions': {
+      next.captions = commands.set_captions.parse(input).enabled
+      break
+    }
+  }
+  return readProject(next)
+}
+
+export function parseSubtitles(contents: string): Transcript[] {
+  const lines = contents.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n')
+  const pattern = /^\s*((?:\d{1,3}:)?\d{2}:\d{2}[,.]\d{3})\s*-->\s*((?:\d{1,3}:)?\d{2}:\d{2}[,.]\d{3})/
+  const toSeconds = (stamp: string) => stamp.replace(',', '.').split(':')
+    .reduce((value, unit) => value * 60 + Number(unit), 0)
+  const result: Transcript[] = []
+  for (let index = 0; index < lines.length; index++) {
+    const match = lines[index].match(pattern)
+    if (!match) continue
+    const text: string[] = []
+    while (index + 1 < lines.length && lines[index + 1].trim() && !pattern.test(lines[index + 1])) {
+      text.push(lines[++index].replace(/<[^>]+>/g, '').trim())
+    }
+    const parsed = transcriptSchema.safeParse({
+      start: toSeconds(match[1]), end: toSeconds(match[2]), text: text.join(' '),
+    })
+    if (parsed.success) result.push(parsed.data)
+  }
+  if (!result.length) throw new Error('没有找到有效的 SRT 或 VTT 台词')
+  return result.sort((a, b) => a.start - b.start)
+}
+
+export const cueLength = { ding: 0.36, whoosh: 0.46, hit: 0.24 }
