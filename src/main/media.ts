@@ -6,7 +6,8 @@ import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
 import { Resvg } from '@resvg/resvg-js'
 import { overlaySvg } from '../shared/overlay'
-import { canvasSize, clipLayout, cueLength, fps, projectDuration, timelineTranscript, type Asset, type Project } from '../shared/project'
+import { canvasSize, clipLayout, cueLength, fps, frame, projectDuration, timelineTranscript, type Asset, type Project } from '../shared/project'
+import type { ClipAnalysis } from '../shared/bridge'
 
 const runFile = promisify(execFile)
 const videoExtensions = new Set(['.mp4', '.mov', '.mkv', '.webm', '.m4v', '.avi', '.mts'])
@@ -64,6 +65,37 @@ export async function grabFrame(path: string, time: number, signal: AbortSignal)
   ], 30_000, signal)
   if (!stdout.length) throw new Error('这个时间点没有可读取的画面')
   return `data:image/jpeg;base64,${stdout.toString('base64')}`
+}
+
+export async function analyzeVideoClip(path: string, clip: ReturnType<typeof clipLayout>[number], signal: AbortSignal): Promise<ClipAnalysis> {
+  await checkVideoPath(path)
+  const filter = "scale='min(iw,320)':-2,setpts=PTS-STARTPTS,blackdetect=d=0.25,freezedetect=n=-50dB:d=1,select='gt(scene,0.35)',showinfo=checksum=0"
+  const { stderr } = await mediaTool('ffmpeg', [
+    '-hide_banner', '-v', 'info', '-nostats', '-nostdin',
+    '-ss', clip.from.toFixed(6), '-t', (clip.to - clip.from).toFixed(6),
+    '-protocol_whitelist', 'file', '-i', path, '-map', '0:v:0', '-an', '-sn', '-dn',
+    '-vf', filter, '-f', 'null', '-',
+  ], 20 * 60_000, signal)
+  const log = stderr.toString()
+  const timelineTime = (sourceOffset: number) => Math.min(clip.end, clip.start + sourceOffset / clip.speed)
+  const cuts = Array.from(log.matchAll(/Parsed_showinfo_[^\n]*\bpts_time:([\d.]+)/g),
+    (match) => frame(timelineTime(Number(match[1]))))
+    .filter((time) => time > clip.start && clip.to - clip.from - (time - clip.start) * clip.speed >= clip.speed / fps - 1e-8)
+  const intervals: ClipAnalysis['intervals'] = []
+  for (const match of log.matchAll(/\bblack_start:([\d.]+) black_end:([\d.]+)/g)) {
+    intervals.push({ kind: 'black', start: timelineTime(Number(match[1])), end: timelineTime(Number(match[2])) })
+  }
+  let freezeStart: number | undefined
+  for (const match of log.matchAll(/lavfi\.freezedetect\.freeze_(start|end):\s*([\d.]+)/g)) {
+    const time = timelineTime(Number(match[2]))
+    if (match[1] === 'start') freezeStart = time
+    else if (freezeStart !== undefined) {
+      intervals.push({ kind: 'freeze', start: freezeStart, end: time })
+      freezeStart = undefined
+    }
+  }
+  if (freezeStart !== undefined) intervals.push({ kind: 'freeze', start: freezeStart, end: clip.end })
+  return { cuts: [...new Set(cuts)], intervals: intervals.sort((a, b) => a.start - b.start) }
 }
 
 export async function makeSounds(directory: string) {

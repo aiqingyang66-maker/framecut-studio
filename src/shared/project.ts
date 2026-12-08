@@ -19,16 +19,21 @@ const clipProps = {
 export const clipSchema = z.object({ id, assetId: id, ...clipProps })
   .refine(({ from, to, speed }) => to - from >= speed / fps - 1e-8)
 export const styleSchema = z.enum(['pop', 'slide', 'pulse', 'fade', 'none'])
-export const shapeSchema = z.enum(['text', 'badge', 'arrow'])
+export const shapeSchema = z.enum(['text', 'badge', 'arrow', 'lower-third', 'sticker', 'drawing'])
+export const stickerSchema = z.enum(['star', 'heart', 'question'])
+const coordinate = z.number().min(-0.5).max(0.5)
+const drawingPoints = z.array(z.object({ x: coordinate, y: coordinate })).min(2).max(256)
 export const soundSchema = z.enum(['ding', 'whoosh', 'hit'])
 const effectProps = {
   start: seconds, duration: z.number().min(1 / fps).max(300),
   text: z.string().trim().min(1).max(100), shape: shapeSchema, style: styleSchema,
   x: z.number().min(0.05).max(0.95), y: z.number().min(0.05).max(0.95),
   color: z.string().regex(/^#[0-9a-f]{6}$/i), size: z.number().min(14).max(190),
+  sticker: stickerSchema.optional(), points: drawingPoints.optional(),
 }
 const soundProps = { start: seconds, preset: soundSchema, volume: z.number().min(0).max(1) }
 export const effectSchema = z.object({ id, ...effectProps })
+  .refine((effect) => effect.shape !== 'drawing' || effect.points !== undefined, '自由画图层至少需要两个点')
 export const cueSchema = z.object({ id, ...soundProps })
 export const tracks = ['video', 'effects', 'sound', 'captions'] as const
 export const trackSchema = z.enum(tracks)
@@ -41,6 +46,7 @@ export const projectSchema = z.object({
 export type Project = z.infer<typeof projectSchema>
 export type Asset = z.infer<typeof assetSchema>
 export type Effect = z.infer<typeof effectSchema>
+export type DrawPoint = z.infer<typeof drawingPoints>[number]
 export type Cue = z.infer<typeof cueSchema>
 export type Transcript = z.infer<typeof transcriptSchema>
 export type Track = z.infer<typeof trackSchema>
@@ -99,9 +105,14 @@ export function readProject(value: unknown) {
 export const commands = {
   insert_clip: z.object({ assetId: id }),
   split_clip: z.object({ id, time: seconds }),
+  split_clip_at_scenes: z.object({ id, times: z.array(seconds).min(1).max(500) }),
   edit_clip: z.object({ id, ...z.object(clipProps).partial().shape }),
   delete_clip: z.object({ id }),
   move_clip: z.object({ id, direction: z.enum(['earlier', 'later']) }),
+  trim_dialogue_gaps: z.object({
+    id, minimumGap: z.number().min(0.3).max(60).default(1.2),
+    keepGap: z.number().min(0.1).max(10).default(0.4),
+  }),
   add_effect: z.object(effectProps),
   edit_effect: z.object({ id, ...z.object(effectProps).partial().shape }),
   delete_effect: z.object({ id }),
@@ -114,6 +125,7 @@ export type CommandName = keyof typeof commands
 
 const editableTrack: Record<CommandName, Track> = {
   insert_clip: 'video', split_clip: 'video', edit_clip: 'video', delete_clip: 'video', move_clip: 'video',
+  trim_dialogue_gaps: 'video', split_clip_at_scenes: 'video',
   add_effect: 'effects', edit_effect: 'effects', delete_effect: 'effects',
   add_sound: 'sound', edit_sound: 'sound', delete_sound: 'sound', set_captions: 'captions',
 }
@@ -122,6 +134,67 @@ function indexOf(items: { id: string }[], id: string) {
   const index = items.findIndex((item) => item.id === id)
   if (index < 0) throw new Error('找不到选中元素，请重新选择')
   return index
+}
+
+function trimDialogueGaps(project: Project, input: z.output<typeof commands.trim_dialogue_gaps>) {
+  const index = indexOf(project.clips, input.id)
+  const clip = clipLayout(project)[index]
+  const asset = project.assets[indexOf(project.assets, clip.assetId)]
+  const minimum = Math.round(input.minimumGap * fps)
+  const keep = Math.round(input.keepGap * fps)
+  if (keep >= minimum) throw new Error('保留间隔应短于要压缩的间隔')
+
+  // Round outwards so a cut never includes a frame covered by a transcript cue.
+  const lines = asset.transcript.filter((line) => line.start < clip.to && line.end > clip.from).map((line) => ({
+    start: Math.max(0, Math.floor((line.start - clip.from) / clip.speed * fps + 1e-8)),
+    end: Math.min(clip.frames, Math.ceil((line.end - clip.from) / clip.speed * fps - 1e-8)),
+  })).filter((line) => line.end > line.start).sort((a, b) => a.start - b.start)
+  if (lines.length < 2) throw new Error('选中片段需要至少两段带时间的台词')
+
+  const protectedRanges = [
+    ...project.effects.map((effect) => ({ start: effect.start, end: effect.start + effect.duration })),
+    ...project.sounds.map((sound) => ({ start: sound.start, end: sound.start + cueLength[sound.preset] })),
+  ]
+  const cuts: { from: number; to: number }[] = []
+  let previousEnd = lines[0].end
+  const leftPadding = Math.floor(keep / 2)
+  for (const line of lines.slice(1)) {
+    if (line.start - previousEnd >= minimum) {
+      const from = previousEnd + leftPadding
+      const to = line.start - (keep - leftPadding)
+      if (!protectedRanges.some((range) => range.start < clip.start + to / fps && range.end > clip.start + from / fps)) {
+        cuts.push({ from, to })
+      }
+    }
+    previousEnd = Math.max(previousEnd, line.end)
+  }
+  if (!cuts.length) throw new Error('没有可压缩的台词间隔，请检查间隔长度及花字、音效位置')
+  if (project.locked.includes('captions')) throw new Error('请先解锁字幕轨道')
+  const firstEnd = clip.start + cuts[0].to / fps
+  if ((project.locked.includes('effects') && project.effects.some((effect) => effect.start >= firstEnd)) ||
+      (project.locked.includes('sound') && project.sounds.some((sound) => sound.start >= firstEnd))) {
+    throw new Error('请先解锁需要跟随剪辑移动的花字或音效轨道')
+  }
+
+  const sourceTime = (offset: number) => clip.from + offset / fps * clip.speed
+  const original = project.clips[index]
+  const starts = [original.from, ...cuts.map((cut) => sourceTime(cut.to))]
+  const ends = [...cuts.map((cut) => sourceTime(cut.from)), original.to]
+  const segments = starts.map((from, position) => ({
+    ...original, from, to: ends[position], id: position === 0 ? original.id : crypto.randomUUID(),
+  }))
+  project.clips = [...project.clips.slice(0, index), ...segments, ...project.clips.slice(index + 1)]
+
+  const shift = (start: number) => {
+    let removed = 0
+    for (const cut of cuts) {
+      if (clip.start + cut.to / fps > start) break
+      removed += cut.to - cut.from
+    }
+    return start - removed / fps
+  }
+  project.effects = project.effects.map((effect) => ({ ...effect, start: shift(effect.start) }))
+  project.sounds = project.sounds.map((sound) => ({ ...sound, start: shift(sound.start) }))
 }
 
 export function applyCommand(project: Project, name: CommandName, input: unknown): Project {
@@ -134,16 +207,24 @@ export function applyCommand(project: Project, name: CommandName, input: unknown
       next.clips.push({ id: crypto.randomUUID(), assetId, from: 0, to: asset.duration, speed: 1, volume: 1 })
       break
     }
-    case 'split_clip': {
-      const { id, time } = commands.split_clip.parse(input)
+    case 'split_clip':
+    case 'split_clip_at_scenes': {
+      const data = name === 'split_clip' ? commands.split_clip.parse(input) : commands.split_clip_at_scenes.parse(input)
+      const { id } = data
+      const times = 'time' in data ? [data.time] : data.times
       const index = indexOf(next.clips, id)
       const clip = clipLayout(next)[index]
-      const cut = clip.from + (frame(time) - clip.start) * clip.speed
-      if (cut - clip.from < clip.speed / fps - 1e-8 || clip.to - cut < clip.speed / fps - 1e-8) {
-        throw new Error('请把播放头移到片段内部')
+      const sourceTimes = [...new Set(times.map(frame))]
+        .sort((a, b) => a - b).map((time) => clip.from + (time - clip.start) * clip.speed)
+      const boundaries = [clip.from, ...sourceTimes, clip.to]
+      const segments = []
+      for (let part = 1; part < boundaries.length; part++) {
+        const from = boundaries[part - 1]
+        const to = boundaries[part]
+        if (to - from < clip.speed / fps - 1e-8) throw new Error('切点必须位于片段内部，且至少相隔一帧')
+        segments.push({ ...next.clips[index], id: part === 1 ? id : crypto.randomUUID(), from, to })
       }
-      const original = next.clips[index]
-      next.clips.splice(index, 1, { ...original, to: cut }, { ...original, id: crypto.randomUUID(), from: cut })
+      next.clips.splice(index, 1, ...segments)
       break
     }
     case 'edit_clip': {
@@ -166,6 +247,9 @@ export function applyCommand(project: Project, name: CommandName, input: unknown
       }
       break
     }
+    case 'trim_dialogue_gaps':
+      trimDialogueGaps(next, commands.trim_dialogue_gaps.parse(input))
+      break
     case 'add_effect': {
       const data = commands.add_effect.parse(input)
       if (data.start >= projectDuration(next)) throw new Error('动效起点超出了时间线')

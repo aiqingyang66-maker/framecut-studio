@@ -42,21 +42,30 @@ export function Inspector(props: {
       <NumberField label="源出点（秒）" value={clip.to} max={asset.duration} update={(to) => command('edit_clip', { id: clip.id, to })}/>
       <NumberField label="速度" value={clip.speed} min={0.5} max={2} step={0.1} update={(speed) => command('edit_clip', { id: clip.id, speed })}/>
       <NumberField label="音量" value={clip.volume} max={1} step={0.05} update={(volume) => command('edit_clip', { id: clip.id, volume })}/>
+      <button className="btn" disabled={asset.transcript.length < 2 || project.locked.includes('captions')}
+        title="按字幕压缩选中片段中至少 1.2 秒的台词间隔，默认保留 0.4 秒"
+        onClick={() => command('trim_dialogue_gaps', { id: clip.id })}>压缩台词间隔</button>
       <div className="property-actions">
         <button className="btn" onClick={() => command('move_clip', { id: clip.id, direction: 'earlier' })}><ArrowUp size={13}/>前移</button>
         <button className="btn" onClick={() => command('move_clip', { id: clip.id, direction: 'later' })}><ArrowDown size={13}/>后移</button>
       </div>
     </fieldset>}
     {effect && <fieldset disabled={props.busy || project.locked.includes('effects')} className="properties" key={effect.id}>
-      <label className="property-row"><span>花字</span><input key={effect.text} defaultValue={effect.text} maxLength={100}
+      {effect.shape !== 'drawing' && effect.shape !== 'sticker' && <label className="property-row"><span>{effect.shape === 'lower-third' ? '人名' : '花字'}</span><input key={effect.text} defaultValue={effect.text} maxLength={100}
         onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }}
         onBlur={(e) => {
           if (e.target.value.trim() && e.target.value.trim() !== effect.text) command('edit_effect', { id: effect.id, text: e.target.value })
           else e.currentTarget.value = effect.text
-        }}/></label>
-      <label className="property-row"><span>形状</span><select value={effect.shape} onChange={(e) => command('edit_effect', { id: effect.id, shape: e.target.value })}>
+        }}/></label>}
+      {effect.shape !== 'drawing' && <label className="property-row"><span>形状</span><select value={effect.shape} onChange={(e) => command('edit_effect', { id: effect.id, shape: e.target.value })}>
         <option value="text">花字</option><option value="badge">卡片</option><option value="arrow">指示箭头</option>
-      </select></label>
+        <option value="lower-third">人名条</option><option value="sticker">贴纸</option>
+      </select></label>}
+      {effect.shape === 'sticker' && <label className="property-row"><span>贴纸</span>
+        <select value={effect.sticker ?? 'question'} onChange={(event) => command('edit_effect', { id: effect.id, sticker: event.target.value })}>
+          <option value="question">问号</option><option value="star">星星</option><option value="heart">爱心</option>
+        </select>
+      </label>}
       <label className="property-row"><span>动效</span><select value={effect.style} onChange={(e) => command('edit_effect', { id: effect.id, style: e.target.value })}>
         <option value="pop">弹出</option><option value="slide">滑入</option><option value="pulse">呼吸</option>
         <option value="fade">淡入</option><option value="none">静态</option>
@@ -64,7 +73,11 @@ export function Inspector(props: {
       <label className="property-row"><span>颜色</span><input type="color" value={effect.color} onChange={(e) => command('edit_effect', { id: effect.id, color: e.target.value })}/></label>
       <NumberField label="开始（秒）" value={effect.start} update={(start) => command('edit_effect', { id: effect.id, start })}/>
       <NumberField label="时长（秒）" min={0.034} max={300} value={effect.duration} update={(duration) => command('edit_effect', { id: effect.id, duration })}/>
-      <NumberField label="字号" value={effect.size} min={14} max={190} step={1} update={(size) => command('edit_effect', { id: effect.id, size })}/>
+      {effect.shape === 'drawing'
+        ? <NumberField label="线宽（像素）" value={effect.size * .12} min={1.68} max={22.8} step={.12}
+          update={(width) => command('edit_effect', { id: effect.id, size: width / .12 })}/>
+        : <NumberField label={effect.shape === 'sticker' ? '尺寸' : '字号'} value={effect.size} min={14} max={190} step={1}
+          update={(size) => command('edit_effect', { id: effect.id, size })}/>}
       <NumberField label="横向位置 %" value={effect.x * 100} min={5} max={95} step={1} update={(x) => command('edit_effect', { id: effect.id, x: x / 100 })}/>
       <NumberField label="纵向位置 %" value={effect.y * 100} min={5} max={95} step={1} update={(y) => command('edit_effect', { id: effect.id, y: y / 100 })}/>
     </fieldset>}

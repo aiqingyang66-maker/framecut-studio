@@ -8,6 +8,7 @@ const bridge: Bridge = {
   proxy: (id) => call('proxy', id),
   importSubtitles: () => call('subtitles'),
   transcribe: (id) => call('transcribe', id),
+  analyzeClip: (project, clipId) => call('analyze-clip', project, clipId),
   open: () => call('open'),
   save: (project, saveAs) => call('save', project, saveAs),
   reset: () => call('reset'),

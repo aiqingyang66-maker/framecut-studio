@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Clapperboard, Maximize, Pause, Play, SkipBack, SkipForward, Video } from 'lucide-react'
-import { canvasSize, clipAt, clamp, cueLength, fps, projectDuration, timelineTranscript, type Project } from '../shared/project'
+import { canvasSize, clipAt, clamp, cueLength, fps, projectDuration, timelineTranscript, type DrawPoint, type Project } from '../shared/project'
 import { overlaySvg } from '../shared/overlay'
 import { timecode } from './format'
+import { DrawingSurface } from './DrawingSurface'
 
 export function Preview(props: {
   project: Project; time: number; playing: boolean; seek: (time: number) => void;
   setPlaying: (playing: boolean) => void; knownProxies: Record<string, number>; proxy: (id: string) => void;
+  onDraw?: (points: DrawPoint[]) => void;
 }) {
   const { project, time, playing, seek, setPlaying } = props
   const video = useRef<HTMLVideoElement>(null)
@@ -74,13 +76,14 @@ export function Preview(props: {
         {!current && <div className="empty-screen"><div className="empty-icon"><Clapperboard size={30} strokeWidth={1.5}/></div>
           <strong>从一段视频开始</strong><span>导入素材并加入时间线</span></div>}
         {activeFailure && asset && <div className="empty-screen"><strong>当前素材无法预览</strong><button className="btn" onClick={() => props.proxy(asset.id)}>生成兼容预览</button></div>}
+        {current && props.onDraw && <DrawingSurface width={width} height={height} onDraw={props.onDraw}/>}
       </div>
     </div>
     <div className="transport">
       <div className="transport-time"><strong>{timecode(time)}</strong><span> / {timecode(duration)}</span></div>
       <div className="play-buttons">
         <button className="icon-btn" title="跳到开头" onClick={() => seek(0)}><SkipBack size={16}/></button>
-        <button className="play-btn" title={playing ? '暂停' : '播放'} disabled={!duration} onClick={() => setPlaying(!playing)}>{playing ? <Pause size={17} fill="currentColor"/> : <Play size={17} fill="currentColor"/>}</button>
+        <button className="play-btn" title={playing ? '暂停' : '播放'} disabled={!duration || Boolean(props.onDraw)} onClick={() => setPlaying(!playing)}>{playing ? <Pause size={17} fill="currentColor"/> : <Play size={17} fill="currentColor"/>}</button>
         <button className="icon-btn" title="跳到结尾" onClick={() => seek(duration)}><SkipForward size={16}/></button>
       </div>
       <button className="icon-btn fullscreen" title="全屏预览" onClick={() => {

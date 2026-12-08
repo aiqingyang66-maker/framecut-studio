@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import { commands, applyCommand, clipAt, clipLayout, projectDuration, timelineTranscript, type CommandName, type Project } from '../shared/project'
-import { type AiContext, type Settings } from '../shared/bridge'
+import { type AiContext, type ClipAnalysis, type Settings } from '../shared/bridge'
+import { reviewProject } from '../shared/review'
+import { searchAssets } from '../shared/search'
 
 type Part = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }
 type ToolCall = { id: string; type: 'function'; function: { name: string; arguments: string } }
@@ -9,13 +11,18 @@ type Message =
   | { role: 'tool'; tool_call_id: string; content: string }
 const readTranscript = z.object({ from: z.number().min(0), to: z.number().min(0), contains: z.string().max(80).optional() })
 const readFrame = z.object({ time: z.number().min(0) })
+const reviewRange = readTranscript.pick({ from: true, to: true })
+const assetQuery = z.object({ query: z.string().trim().min(1).max(200) })
+const analyzeInput = commands.split_clip.pick({ id: true })
 
 const descriptions = {
   split_clip: '按成片时间分割视频片段。id 为视频片段标识。',
+  split_clip_at_scenes: '按多个成片时间批量分割同一个视频片段。可使用 analyze_clip 返回的 cuts。',
   edit_clip: '编辑视频片段的原素材入点 from 和出点 to（秒）、速度 speed 或音量 volume。只传需要修改的字段。',
   delete_clip: '从主轨移除视频片段。',
   move_clip: '将视频片段前移或后移一个位置。',
-  add_effect: '添加可编辑包装图层。start/duration 是成片秒数，x/y 为画面百分比（0~1，原点左上），color 为 #RRGGBB，size 为像素。形状 text 花字、badge 卡片、arrow 箭头。',
+  trim_dialogue_gaps: '按片段台词时间压缩句段之间的空档，跳过与花字或音效重叠的剪口。id 为目标片段，minimumGap 和 keepGap 为成片秒数，默认 1.2 和 0.4。此工具不分析音量或识别静音。',
+  add_effect: '添加可编辑包装图层。start/duration 是成片秒数，x/y 为 0.05~0.95 的画面坐标（原点左上）。形状 text 花字、badge 卡片、arrow 箭头、lower-third 人名条、sticker 贴纸（star、heart 或 question）、drawing 自由画（points 中 x/y 为相对图层中心的归一化偏移 −0.5~0.5）。',
   edit_effect: '按效果图层 ID 修改参数。只传需要修改的字段。',
   delete_effect: '删除包装图层。',
   add_sound: '按成片时间加音效。ding 轻提示、whoosh 穿梭、hit 低音强调。音量 0~1。',
@@ -67,6 +74,7 @@ const system = `你是 Windows 剪辑编辑器的助手。用简体中文回答�
 export async function runAgent(options: {
   project: Project; context: AiContext; settings: Settings; key: string; signal: AbortSignal;
   frame: (path: string, time: number, signal: AbortSignal) => Promise<string>;
+  analyze?: (project: Project, id: string) => Promise<ClipAnalysis>;
   progress: (message: string) => void;
 }) {
   const { context, settings, key, signal } = options
@@ -75,8 +83,11 @@ export async function runAgent(options: {
   const tools = [
     withSchema('read_timeline', '读取当前工程时间线、选中元素和轨道锁定状态。', z.object({})),
     withSchema('read_transcript', '按成片时间获取台词，可传 contains 筛选字面匹配。', readTranscript),
+    withSchema('search_assets', '按文件名或台词搜索工程中的素材，返回匹配字幕的原素材时间。', assetQuery),
+    withSchema('review_layout', '检查指定成片时间范围的花字贴边、包装遮挡和字幕时段重叠、截断。版面结果基于几何估算。', reviewRange),
     ...Object.entries(descriptions).map(([name, description]) => withSchema(name, description, commands[name as AgentEdit])),
   ]
+  if (options.analyze) tools.push(withSchema('analyze_clip', '本地检测片段内的镜头切换、黑场和静止画面，结果为成片秒数。', analyzeInput))
   if (settings.allowFrames) tools.push(withSchema('inspect_frame', '读取某个成片时点的原视频画面，用于避开人物和判断内容。', readFrame))
   let project = options.project
   let edits = 0
@@ -117,6 +128,26 @@ export async function runAgent(options: {
             line.end > from && line.start < to && (!contains || line.text.includes(contains)),
           )
           content = { matches: matches.slice(0, 100), truncated: matches.length > 100, timing: '句段范围，非逐字对齐' }
+        } else if (name === 'search_assets') {
+          const { query } = assetQuery.parse(input)
+          const matches = searchAssets(project.assets, query)
+          content = {
+            matches: matches.slice(0, 30).map(({ asset, match }) => ({
+              id: asset.id, name: asset.name, duration: asset.duration,
+              match: match && { ...match, text: match.text.slice(0, 300) },
+            })),
+            truncated: matches.length > 30,
+          }
+        } else if (name === 'review_layout') {
+          const { from, to } = reviewRange.parse(input)
+          if (to <= from) throw new Error('结束时间应晚于起点')
+          const issues = reviewProject(project, from, Math.min(to, projectDuration(project)))
+          content = { issues: issues.slice(0, 100), truncated: issues.length > 100 }
+        } else if (name === 'analyze_clip' && options.analyze) {
+          const { id } = analyzeInput.parse(input)
+          options.progress('正在本地分析镜头与画面…')
+          const { cuts, intervals } = await options.analyze(project, id)
+          content = { cuts: cuts.slice(0, 500), intervals: intervals.slice(0, 100), truncated: cuts.length > 500 || intervals.length > 100 }
         } else if (name === 'inspect_frame' && settings.allowFrames) {
           options.progress('正在读取选区画面…')
           const { time } = readFrame.parse(input)

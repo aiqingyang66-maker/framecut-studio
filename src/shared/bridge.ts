@@ -27,12 +27,17 @@ export type AiContext = z.infer<typeof aiContextSchema>
 export type UiEvent =
   | { type: 'ai'; message: string }
   | { type: 'export'; progress: number }
+export type ClipAnalysis = {
+  cuts: number[]
+  intervals: { kind: 'black' | 'freeze'; start: number; end: number }[]
+}
 export type Bridge = {
   importVideos: () => Promise<{ assets: Asset[]; errors: string[] }>
   relink: (asset: Asset) => Promise<Asset | null>
   proxy: (id: string) => Promise<void>
   importSubtitles: () => Promise<Transcript[] | null>
   transcribe: (id: string) => Promise<Transcript[]>
+  analyzeClip: (project: Project, clipId: string) => Promise<ClipAnalysis>
   open: () => Promise<{ project: Project; name: string } | null>
   save: (project: Project, saveAs: boolean) => Promise<string | null>
   reset: () => Promise<void>
@@ -41,6 +46,6 @@ export type Bridge = {
   saveSettings: (settings: Settings, key: string, clear: boolean) => Promise<void>
   pickWhisper: (kind: 'exe' | 'model') => Promise<string | null>
   chat: (project: Project, context: AiContext) => Promise<{ project: Project; reply: string; edits: number }>
-  cancel: (kind: 'ai' | 'export' | 'transcribe') => Promise<void>
+  cancel: (kind: 'ai' | 'export' | 'transcribe' | 'inspect') => Promise<void>
   onEvent: (listener: (event: UiEvent) => void) => () => void
 }

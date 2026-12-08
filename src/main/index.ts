@@ -6,9 +6,9 @@ import { basename, extname, isAbsolute, join, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { z } from 'zod'
 import { aiContextSchema, defaultSettings, settingsSchema, type Settings, type UiEvent } from '../shared/bridge'
-import { assetSchema, parseSubtitles, readProject, type Asset } from '../shared/project'
+import { assetSchema, clipLayout, parseSubtitles, readProject, type Asset, type Project } from '../shared/project'
 import { modelEndpoint, runAgent } from './agent'
-import { checkVideoPath, exportMovie, grabFrame, inspectMedia, makeProxy, makeSounds, mediaTool } from './media'
+import { analyzeVideoClip, checkVideoPath, exportMovie, grabFrame, inspectMedia, makeProxy, makeSounds, mediaTool } from './media'
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'framecut-media', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true } },
@@ -36,6 +36,15 @@ function registered(id: unknown) {
   const path = assetPaths.get(z.string().uuid().parse(id))
   if (!path) throw new Error('这个素材未导入或已失效')
   return path
+}
+
+function analyzeClip(project: Project, id: string, signal: AbortSignal) {
+  const clip = clipLayout(project).find((item) => item.id === id)
+  if (!clip) throw new Error('请选中要分析的视频片段')
+  const asset = project.assets.find((item) => item.id === clip.assetId)
+  const path = registered(clip.assetId)
+  if (path !== asset?.path) throw new Error('素材已失效，请重新链接')
+  return analyzeVideoClip(path, clip, signal)
 }
 
 async function openFile(options: OpenDialogOptions) {
@@ -191,6 +200,9 @@ function registerHandlers() {
       await rm(workspace, { force: true, recursive: true })
     }
   }))
+  handle('analyze-clip', (value, id) => runJob('inspect', (signal) => analyzeClip(
+    readProject(value), z.string().uuid().parse(id), signal,
+  )))
   handle('open', async () => {
     const [path] = await openFile({ properties: ['openFile'], filters: [{ name: 'FrameCut 工程', extensions: ['json'] }] })
     if (!path) return null
@@ -276,6 +288,7 @@ function registerHandlers() {
       project, context, settings: config.settings,
       key: config.encryptedKey ? safeStorage.decryptString(Buffer.from(config.encryptedKey, 'base64')) : '',
       signal,
+      analyze: (working, id) => analyzeClip(working, id, signal),
       frame: async (path, time, frameSignal) => {
         if (!project.assets.some((asset) => asset.path === path && assetPaths.get(asset.id) === path)) {
           throw new Error('素材已失效，请重新链接')
@@ -285,7 +298,7 @@ function registerHandlers() {
       progress: (message) => event({ type: 'ai', message }),
     })
   }))
-  handle('cancel', (kind) => jobs.get(z.enum(['ai', 'export', 'transcribe']).parse(kind))?.abort())
+  handle('cancel', (kind) => jobs.get(z.enum(['ai', 'export', 'transcribe', 'inspect']).parse(kind))?.abort())
 }
 
 void app.whenReady().then(async () => {

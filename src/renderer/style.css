@@ -44,6 +44,7 @@ button.primary:not(:disabled):hover { background: #c1afff; color: #120a2a; borde
 .panel-bar > span:first-child svg { color: var(--accent-bright); }
 .media-library { display: flex; flex-direction: column; min-height: 0; border-bottom: 1px solid var(--border); }
 .media-tools { padding: 12px; }
+.asset-search { width: 100%; margin-top: 8px; }
 .import-btn { width: 100%; height: 36px; color: #d3c6ff; background: #242035; border-color: #463968; }
 .assets { padding: 0 9px; flex: 1; min-height: 0; overflow: auto; }
 .library-empty, .inspector-empty { margin: 12px; line-height: 1.65; color: var(--muted); }
@@ -107,6 +108,8 @@ button.primary:not(:disabled):hover { background: #c1afff; color: #120a2a; borde
   padding: 0 10px; color: var(--muted); font-size: 12px;
 }
 .stage-tools .btn { height: 27px; }
+.stage-tools button[aria-pressed="true"] { color: var(--accent-bright); border-color: var(--accent); }
+.drawing-surface { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
 .timeline { display: grid; grid-template-rows: 40px minmax(0, 1fr); min-height: 0; background: #17171e; }
 .timeline > .panel-bar { height: 40px; }
 .timeline-tools { display: flex; gap: 4px; align-items: center; }
@@ -189,3 +192,23 @@ button.primary:not(:disabled):hover { background: #c1afff; color: #120a2a; borde
 .modal-path { display: flex; gap: 5px; }
 .settings-modal footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 .form-error { padding: 9px; border-radius: 6px; overflow-wrap: anywhere; }
+.settings-wide { width: min(760px, 100%); }
+.settings-nav { display: flex; gap: 7px; padding-top: 11px; }
+.settings-nav button[aria-pressed="true"] { color: #e6d9ff; border-color: #655383; background: #2e2540; }
+.capability-groups { margin-top: 12px; max-height: 67vh; overflow: auto; padding-right: 6px; scrollbar-color: #4b415e #1b1a23; }
+.capability-table { width: 100%; border-collapse: collapse; text-align: left; }
+.capability-table caption { text-align: left; font-weight: 700; color: var(--accent-bright); padding: 12px 6px 5px; }
+.capability-table th, .capability-table td { border-bottom: 1px solid var(--border); padding: 8px 6px; }
+.capability-table thead th { color: var(--muted); font-size: 11px; font-weight: 500; }
+.capability-table tbody th { width: 32%; font-weight: 550; }
+.capability-table th:nth-child(2) { width: 16%; }
+.capability-state { display: inline-block; border-radius: 12px; padding: 3px 6px; white-space: nowrap; background: #2d2a35; color: #c4bdce; font-size: 11px; }
+.capability-state:is([data-status="可用"], [data-status="已配置"]) { background: #20362e; color: #a9e0bb; }
+.capability-state:is([data-status="部分可用"], [data-status="需配置"], [data-status="需开启"]) { background: #3c3025; color: #e9cb93; }
+.capability-detail { display: flex; gap: 6px; align-items: center; justify-content: space-between; color: #c4bdce; overflow-wrap: anywhere; }
+.capability-detail .btn { height: 24px; padding-inline: 6px; }
+.review-help { color: var(--muted); margin: 12px 0; }
+.review-list { list-style: none; margin: 12px 0 0; padding: 0; max-height: 64vh; overflow: auto; }
+.review-list button { display: grid; grid-template-columns: 100px 44px 1fr; gap: 8px; align-items: baseline; text-align: left; width: 100%; padding: 10px 5px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.review-list button:hover { background: var(--surface); }
+.review-list time, .review-list small { color: var(--accent-bright); }

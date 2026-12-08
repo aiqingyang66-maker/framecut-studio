@@ -3,8 +3,8 @@ import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { applyCommand, freshProject } from '../src/shared/project'
-import { exportMovie, grabFrame, inspectMedia, makeSounds, mediaTool } from '../src/main/media'
+import { applyCommand, clipLayout, freshProject, projectDuration } from '../src/shared/project'
+import { analyzeVideoClip, exportMovie, grabFrame, inspectMedia, makeSounds, mediaTool } from '../src/main/media'
 
 test('Windows FFmpeg 构建产物含剪辑后的画面、花字和音效', { timeout: 120_000 }, async () => {
   const work = await mkdtemp(join(tmpdir(), 'framecut-smoke-'))
@@ -24,6 +24,10 @@ test('Windows FFmpeg 构建产物含剪辑后的画面、花字和音效', { tim
       start: 0.6, duration: 0.7, text: '钱包告急', x: .5, y: .43, size: 66, color: '#ffdc58', shape: 'text', style: 'pop',
     })
     project = applyCommand(project, 'add_sound', { start: 0.6, preset: 'ding', volume: 0.7 })
+    project = applyCommand(project, 'add_effect', {
+      start: .1, duration: .3, text: '手绘', x: .5, y: .5, size: 70, color: '#ff0000', shape: 'drawing', style: 'none',
+      points: [{ x: -.2, y: .1 }, { x: .2, y: .1 }],
+    })
     const sounds = join(work, 'sounds')
     await makeSounds(sounds)
     let progress = 0
@@ -45,6 +49,8 @@ test('Windows FFmpeg 构建产物含剪辑后的画面、花字和音效', { tim
       return colored
     }
     assert.equal(countYellow(before), 0)
+    const stroke = (108 * 320 + 160) * 3
+    assert(before[stroke] > 180 && before[stroke + 2] < 50, 'expected a red freehand stroke')
     assert(countYellow(after) > 35, 'expected rasterized Chinese title pixels')
 
     const audio = async (at: string) => (await mediaTool('ffmpeg', ['-v', 'error', '-ss', at, '-i', output,
@@ -56,6 +62,33 @@ test('Windows FFmpeg 构建产物含剪辑后的画面、花字和音效', { tim
     }
     assert(peak(await audio('0.20')) < 20)
     assert(peak(await audio('0.62')) > 1000)
+  } finally {
+    await rm(work, { force: true, recursive: true })
+  }
+})
+
+test('FFmpeg 检测黑场和突变，可对变速片段分割且不改变成片时长', { timeout: 30_000 }, async () => {
+  const work = await mkdtemp(join(tmpdir(), 'framecut-scenes-'))
+  try {
+    const source = join(work, 'scenes.mp4')
+    await mediaTool('ffmpeg', ['-v', 'error', '-y',
+      '-f', 'lavfi', '-i', 'color=c=black:s=160x90:d=1.3:r=30',
+      '-f', 'lavfi', '-i', 'color=c=white:s=160x90:d=1.4:r=30',
+      '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0', '-c:v', 'libx264', source])
+    const asset = await inspectMedia(source)
+    let project = applyCommand({ ...freshProject(), assets: [asset] }, 'insert_clip', { assetId: asset.id })
+    const id = project.clips[0].id
+    project = applyCommand(project, 'edit_clip', { id, from: .1, speed: 1.5 })
+    const clip = clipLayout(project)[0]
+    const { cuts, intervals } = await analyzeVideoClip(source, clip, new AbortController().signal)
+    assert.deepEqual(cuts, [0.8])
+    assert(intervals.some(({ kind, end }) => kind === 'black' && Math.abs(end - .8) < .04))
+    assert(intervals.some(({ kind, start, end }) => kind === 'freeze' && Math.abs(start - .8) < .04 && end === clip.end))
+    const split = applyCommand(project, 'split_clip_at_scenes', { id, times: cuts })
+    assert.equal(projectDuration(split), projectDuration(project))
+    assert.equal(split.clips.length, 2)
+    assert(Math.abs(split.clips[1].from - 1.3) < 1e-8)
+    assert.throws(() => applyCommand({ ...project, locked: ['video'] }, 'split_clip_at_scenes', { id, times: cuts }), /锁定/)
   } finally {
     await rm(work, { force: true, recursive: true })
   }

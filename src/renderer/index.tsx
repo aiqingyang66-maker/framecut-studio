@@ -1,26 +1,30 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
-  ArrowDownToLine, Captions, Check, ChevronDown, CircleAlert, Clapperboard, FilePlus2, Film, FolderOpen,
-  Link, Mic, Plus, Redo2, Save, Send, Settings2, Sparkles, Square, Undo2, Volume2,
+  ArrowDownToLine, Captions, Check, ChevronDown, CircleAlert, Clapperboard, ClipboardCheck, FilePlus2, Film, FolderOpen,
+  Link, Mic, Pencil, Plus, Redo2, Save, Send, Settings2, Sparkles, Square, Undo2, Volume2,
 } from 'lucide-react'
 import type { Bridge, Selection } from '../shared/bridge'
 import {
   applyCommand, clamp, clipAt, clipLayout, frame, fps, freshProject, projectDuration, readProject,
-  type Asset, type CommandName, type Project, type Track,
+  type Asset, type CommandName, type DrawPoint, type Project, type Track,
 } from '../shared/project'
 import { Inspector } from './Inspector'
 import { Preview } from './Preview'
+import { QualityReview } from './QualityReview'
 import { Settings } from './Settings'
 import { Timeline } from './Timeline'
 import { timecode } from './format'
+import { reviewProject, type ReviewIssue } from '../shared/review'
+import { searchAssets } from '../shared/search'
 import './style.css'
 
 declare global { interface Window { framecut: Bridge } }
 const api = window.framecut
 type History = { present: Project; past: Project[]; future: Project[] }
 type Chat = { role: 'user' | 'assistant' | 'error'; content: string }
-type Busy = 'ai' | 'export' | 'transcribe' | 'file'
+type Busy = 'ai' | 'export' | 'transcribe' | 'inspect' | 'file'
+type Review = { issues: ReviewIssue[]; scene?: { id: string; cuts: number[] } }
 const initial = freshProject()
 const prettyError = (error: unknown) => (error instanceof Error ? error.message : String(error))
   .replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
@@ -31,14 +35,17 @@ function App() {
   const [saved, setSaved] = useState<Project>(initial)
   const [filename, setFilename] = useState('')
   const [assetId, setAssetId] = useState<string>()
+  const [assetQuery, setAssetQuery] = useState('')
   const [selection, setSelection] = useState<Selection | null>(null)
   const [time, setTime] = useState(0)
   const [playing, setPlaying] = useState(false)
+  const [drawing, setDrawing] = useState(false)
   const [busy, setBusy] = useState<Busy | null>(null)
   const active = useRef<Busy | null>(null)
   const [jobStatus, setJobStatus] = useState('')
   const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null)
   const [showSettings, setShowSettings] = useState(false)
+  const [review, setReview] = useState<Review | null>(null)
   const [configured, setConfigured] = useState(false)
   const [prompt, setPrompt] = useState('')
   const [chat, setChat] = useState<Chat[]>([])
@@ -48,6 +55,7 @@ function App() {
   const duration = projectDuration(project)
   const dirty = saved !== project
   const selectedAsset = project.assets.find((asset) => asset.id === assetId)
+  const foundAssets = useMemo(() => searchAssets(project.assets, assetQuery), [project.assets, assetQuery])
   const clip = selection?.track === 'video' && project.clips.some((item) => item.id === selection.id) ? selection : null
 
   useEffect(() => api.onEvent((event) => setJobStatus(event.type === 'ai' ? event.message : `正在导出 · ${Math.round(event.progress * 100)}%`)), [])
@@ -102,6 +110,10 @@ function App() {
       commit(next)
       if (name === 'add_effect') setSelection({ track: 'effects', id: next.effects.at(-1)!.id })
       if (name === 'add_sound') setSelection({ track: 'sound', id: next.sounds.at(-1)!.id })
+      if (name === 'trim_dialogue_gaps') {
+        setPlaying(false)
+        setNotice({ text: `已缩短 ${(duration - projectDuration(next)).toFixed(2)} 秒，按 Ctrl+Z 可撤销` })
+      }
     } catch (error) {
       fail(error)
     }
@@ -142,6 +154,8 @@ function App() {
     setProxies({})
     setSelection(null)
     setAssetId(value.assets[0]?.id)
+    setAssetQuery('')
+    setDrawing(false)
     setChat([])
   }
   const confirmReplace = () => !dirty || window.confirm('当前工程有未保存的修改。要放弃这些修改吗？')
@@ -227,6 +241,21 @@ function App() {
     const target = clip ?? clipAt(project, time)
     if (target) command('split_clip', { id: target.id, time })
   }
+  const analyze = () => {
+    if (!clip) return
+    setPlaying(false)
+    void run('inspect', '正在检测镜头切换、黑场和静止画面…', async () => {
+      const { cuts, intervals } = await api.analyzeClip(project, clip.id)
+      const issues: ReviewIssue[] = [
+        ...cuts.map((time): ReviewIssue => ({ time, category: '镜头', clipId: clip.id, text: '检测到镜头切换' })),
+        ...intervals.map(({ kind, start, end }): ReviewIssue => ({
+          time: start, category: '画面', clipId: clip.id,
+          text: `${kind === 'black' ? '黑场' : '画面静止'} · 持续 ${(end - start).toFixed(2)} 秒`,
+        })),
+      ]
+      setReview({ issues: issues.sort((a, b) => a.time - b.time), scene: { id: clip.id, cuts } })
+    })
+  }
   const remove = () => {
     if (!selection) return
     const names = { video: 'delete_clip', effects: 'delete_effect', sound: 'delete_sound' } as const
@@ -249,6 +278,12 @@ function App() {
   const placeEffect = () => {
     command('add_effect', { start: effectStart(), duration: 1.4, text: '新花字', shape: 'text', style: 'pop', x: 0.5, y: 0.38, color: '#ffdc58', size: 68 })
   }
+  const placeDrawing = (points: DrawPoint[]) => {
+    command('add_effect', { start: effectStart(), duration: 2, text: '自由画', shape: 'drawing',
+      style: 'none', x: .5, y: .5, color: '#ffdc58', size: 50, points })
+    setDrawing(false)
+  }
+  const canDraw = !busy && duration > 0 && !project.locked.includes('effects')
   function submit(event?: FormEvent) {
     event?.preventDefault()
     if (active.current || !prompt.trim()) return
@@ -267,11 +302,12 @@ function App() {
 
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
-      if (showSettings || document.activeElement?.matches('input,textarea,select,[contenteditable]')) return
+      if (showSettings || review || document.activeElement?.matches('input,textarea,select,[contenteditable]')) return
+      if (event.key === 'Escape' && drawing) setDrawing(false)
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); save(event.shiftKey) }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') { event.preventDefault(); historyStep(event.shiftKey) }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'y') { event.preventDefault(); historyStep(true) }
-      if (event.code === 'Space' && duration && !document.activeElement?.matches('button')) {
+      if (event.code === 'Space' && duration && !drawing && !document.activeElement?.matches('button')) {
         event.preventDefault(); setPlaying((value) => !value)
       }
       if (event.key === 'Delete') remove()
@@ -310,12 +346,19 @@ function App() {
       <aside className="left-rail">
         <section className="media-library" aria-label="素材库">
           <header className="panel-bar"><span><Film size={15}/> 素材库</span><ChevronDown size={14}/></header>
-          <div className="media-tools"><button className="btn import-btn" disabled={Boolean(busy)} onClick={importVideo}><Plus size={16}/> 导入视频</button></div>
+          <div className="media-tools">
+            <button className="btn import-btn" disabled={Boolean(busy)} onClick={importVideo}><Plus size={16}/> 导入视频</button>
+            {project.assets.length > 0 && <input className="asset-search" type="search" aria-label="搜索素材"
+              value={assetQuery} maxLength={200} onChange={(event) => setAssetQuery(event.target.value)} placeholder="搜索文件名或台词"/>}
+          </div>
           <div className="assets">
             {!project.assets.length && <p className="library-empty">导入视频后，点素材旁的加号放入时间线。</p>}
-            {project.assets.map((asset) => <div key={asset.id} className={`asset ${asset.id === assetId ? 'active' : ''}`}>
+            {!!project.assets.length && !foundAssets.length && <p className="library-empty">没有匹配的素材。</p>}
+            {foundAssets.map(({ asset, match }) => <div key={asset.id} className={`asset ${asset.id === assetId ? 'active' : ''}`}>
               <button className="asset-select" title={asset.name} onClick={() => setAssetId(asset.id)}><span className="asset-icon"><Film size={16}/></span>
-                <span className="asset-info"><strong>{asset.name}</strong><small>{timecode(asset.duration)}{asset.transcript.length > 0 && ' · 有台词'}</small></span></button>
+                <span className="asset-info"><strong>{asset.name}</strong><small title={match?.text}>
+                  {match ? `${timecode(match.start)} · ${match.text}` : `${timecode(asset.duration)}${asset.transcript.length ? ' · 有台词' : ''}`}
+                </small></span></button>
               <button className="icon-btn" title="添加到时间线" disabled={Boolean(busy)} onClick={() => appendClip(asset)}><Plus size={16}/></button>
             </div>)}
           </div>
@@ -330,11 +373,20 @@ function App() {
       </aside>
 
       <div className="center">
-        <Preview project={project} time={time} playing={playing} seek={seek} setPlaying={setPlaying} knownProxies={proxies} proxy={proxy}/>
+        <Preview project={project} time={time} playing={playing} seek={seek} setPlaying={setPlaying} knownProxies={proxies} proxy={proxy}
+          onDraw={drawing && canDraw ? placeDrawing : undefined}/>
         <div className="stage-tools">
           <button className="btn" disabled={Boolean(busy) || !duration} onClick={placeEffect}><Sparkles size={14}/> 花字</button>
+          <button className="btn" disabled={!canDraw} aria-pressed={drawing && canDraw} title="在预览上拖动画线"
+            onClick={() => { setPlaying(false); setDrawing(!drawing) }}><Pencil size={14}/> 自由画</button>
           <button className="btn" disabled={Boolean(busy) || !duration}
             onClick={() => command('add_sound', { start: effectStart(), preset: 'ding', volume: 0.55 })}><Volume2 size={15}/> 音效</button>
+          <button className="btn" disabled={Boolean(busy) || !duration} onClick={() => {
+            setPlaying(false)
+            setReview({ issues: reviewProject(project) })
+          }}><ClipboardCheck size={14}/> 质量检查</button>
+          <button className="btn" title="分析选中片段的镜头、黑场与静止画面" disabled={Boolean(busy) || !clip}
+            onClick={analyze}><Film size={14}/> 镜头检测</button>
           <span className="stage-spacer"/>
           <span>{project.clips.length} 个片段</span>
         </div>
@@ -373,10 +425,21 @@ function App() {
 
     <footer className="statusbar">
       <span><i className={busy ? 'working' : ''}/>{jobStatus || (dirty ? '未保存' : (filename || '本地工程'))}</span>
-      {(busy === 'export' || busy === 'transcribe') && <button className="stop-link" onClick={() => void api.cancel(busy)}>停止任务</button>}
-      <span className="foot-right">Windows 桌面版 · v0.1.0</span>
+      {(busy === 'export' || busy === 'transcribe' || busy === 'inspect') && <button className="stop-link" onClick={() => void api.cancel(busy)}>停止任务</button>}
+      <span className="foot-right">Windows 桌面版 · v0.2.0</span>
     </footer>
     {notice && <div role={notice.error ? 'alert' : 'status'} className={`toast ${notice.error ? 'error' : ''}`}>{notice.error ? <CircleAlert size={17}/> : <Check size={17}/>}<span>{notice.text}</span></div>}
+    {review && <QualityReview issues={review.issues} analysis={Boolean(review.scene)} onClose={() => setReview(null)}
+      onSplit={review.scene && review.scene.cuts.length > 0 && !project.locked.includes('video') ? () => {
+        const { id, cuts } = review.scene!
+        command('split_clip_at_scenes', { id, times: cuts })
+        setReview(null)
+      } : undefined} onLocate={(issue) => {
+      seek(issue.time)
+      if (issue.effectId) setSelection({ track: 'effects', id: issue.effectId })
+      else setSelection(issue.clipId ? { track: 'video', id: issue.clipId } : null)
+      setReview(null)
+    }}/>}
     {showSettings && <Settings api={api} onClose={() => setShowSettings(false)} onSaved={() => {
       setShowSettings(false); refreshSettings(); setNotice({ text: '设置已保存' })
     }}/>}
