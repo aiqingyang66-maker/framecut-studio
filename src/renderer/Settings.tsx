@@ -10,6 +10,7 @@ export function Settings({ api, onClose, onSaved, onOpenGeneration }: {
   const [hasKey, setHasKey] = useState(false)
   const [hasSenseVoice, setHasSenseVoice] = useState(false)
   const [generationEnabled, setGenerationEnabled] = useState(false)
+  const [hasClap, setHasClap] = useState(false)
   const [key, setKey] = useState('')
   const [clear, setClear] = useState(false)
   const [error, setError] = useState('')
@@ -23,6 +24,7 @@ export function Settings({ api, onClose, onSaved, onOpenGeneration }: {
     setError('')
   }
   useEffect(() => {
+    void api.clapStatus().then(({ ready }) => setHasClap(ready)).catch(() => setHasClap(false))
     void api.settings().then(({ hasKey, hasSenseVoice, ...settings }) => {
       setHasKey(hasKey)
       setHasSenseVoice(hasSenseVoice)
@@ -84,7 +86,7 @@ export function Settings({ api, onClose, onSaved, onOpenGeneration }: {
           <caption>{title}</caption>
           <thead><tr><th scope="col">能力</th><th scope="col">状态</th><th scope="col">模型与功能</th></tr></thead>
           <tbody>{capabilities.map((capability) => {
-            const { status, detail, configurable } = capabilityStatus(capability, data, hasSenseVoice, generationEnabled)
+            const { status, detail, configurable } = capabilityStatus(capability, data, hasSenseVoice, generationEnabled, hasClap)
             return <tr key={capability[0]}>
               <th scope="row">{capability[0]}</th>
               <td><span className="capability-state" data-status={status}>{status}</span></td>

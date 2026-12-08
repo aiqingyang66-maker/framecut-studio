@@ -12,6 +12,7 @@ import type { ClipAnalysis } from '../shared/bridge'
 
 const runFile = promisify(execFile)
 const videoExtensions = new Set(['.mp4', '.mov', '.mkv', '.webm', '.m4v', '.avi', '.mts'])
+export const audioExtensions = ['mp3', 'wav', 'flac', 'm4a', 'ogg', 'opus']
 let filterFileOption: Promise<string> | undefined
 export const mediaTool = async (cmd: string, args: string[], timeout = 30_000, signal?: AbortSignal) => {
   try {
@@ -49,6 +50,29 @@ export async function inspectMedia(path: string): Promise<Asset> {
     id: crypto.randomUUID(), name: basename(path), path, duration, hasAudio: data.streams!.some((s) => s.codec_type === 'audio'),
     transcript: [],
   }
+}
+
+export async function checkAudioPath(path: string) {
+  if (!isAbsolute(path) || !audioExtensions.includes(extname(path).slice(1).toLowerCase()) || !(await stat(path)).isFile()) {
+    throw new Error('请选择有效的本地音频文件')
+  }
+}
+
+export async function inspectAudio(path: string): Promise<Asset> {
+  await checkAudioPath(path)
+  const { stdout } = await mediaTool('ffprobe', [
+    '-v', 'error', '-protocol_whitelist', 'file', '-select_streams', 'a:0',
+    '-show_entries', 'stream=duration:format=duration', '-of', 'json', path,
+  ])
+  const data = JSON.parse(stdout.toString()) as {
+    streams?: { duration?: string }[]
+    format?: { duration?: string }
+  }
+  const duration = Number(data.streams?.[0]?.duration ?? data.format?.duration)
+  if (!data.streams?.length || !Number.isFinite(duration) || duration <= 0 || duration > 86_400) {
+    throw new Error('这个文件没有可用的音频流或时长')
+  }
+  return { id: crypto.randomUUID(), name: basename(path), kind: 'audio', path, duration, hasAudio: true, transcript: [] }
 }
 
 export async function makeProxy(path: string, output: string) {
@@ -207,7 +231,9 @@ export async function exportMovie(
     filters.push(`${joins}concat=n=${clips.length}:v=1:a=1[basev][basea]`)
     if (overlays) filters.push('[basev][0:v]overlay=shortest=1[outv]')
     for (const [index, cue] of cues.entries()) {
-      args.push('-i', join(soundsDirectory, `${cue.preset}.wav`))
+      const path = cue.assetId ? assets.get(cue.assetId)!.path : join(soundsDirectory, `${cue.preset}.wav`)
+      if (cue.assetId) await checkAudioPath(path)
+      args.push('-protocol_whitelist', 'file', '-i', path)
       filters.push(`[${firstClip + clips.length + index}:a]aformat=sample_rates=48000:channel_layouts=stereo,volume=${cue.volume},adelay=${Math.round(cue.start * 48000)}S:all=1[s${index}]`)
     }
     if (cues.length) {

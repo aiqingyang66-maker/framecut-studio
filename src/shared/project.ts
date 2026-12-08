@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import { titleFonts, type TitleFont } from './typefaces'
 import { animationSchema } from './animation'
+import { assetRecordSchema, catalogSchema } from './asset-records'
+import { provenanceSchema } from './online'
 
 export const fps = 30
 export const frame = (seconds: number) => Math.round(seconds * fps) / fps
@@ -13,6 +15,9 @@ export const transcriptSchema = z.object({
 export const assetSchema = z.object({
   id, path: z.string().min(1), name: z.string().min(1), duration: seconds, hasAudio: z.boolean(),
   transcript: z.array(transcriptSchema),
+  record: assetRecordSchema.optional(),
+  kind: z.enum(['video', 'image', 'audio']).optional(),
+  provenance: provenanceSchema.optional(),
 })
 const clipProps = {
   from: seconds, to: seconds, speed: z.number().min(0.5).max(2),
@@ -47,7 +52,9 @@ const effectProps = {
 const soundProps = { start: seconds, preset: soundSchema, volume: z.number().min(0).max(1) }
 export const effectSchema = z.object({ id, ...effectProps })
   .refine((effect) => effect.shape !== 'drawing' || effect.points !== undefined, '自由画图层至少需要两个点')
-export const cueSchema = z.object({ id, ...soundProps })
+export const cueSchema = z.object({
+  id, ...soundProps, preset: soundSchema.optional(), assetId: id.optional(),
+}).refine((cue) => Boolean(cue.preset) !== Boolean(cue.assetId), '音轨片段需要一个音效或音频素材')
 export const tracks = ['video', 'effects', 'sound', 'captions'] as const
 export const trackSchema = z.enum(tracks)
 export const projectSchema = z.object({
@@ -56,6 +63,7 @@ export const projectSchema = z.object({
   assets: z.array(assetSchema), clips: z.array(clipSchema), effects: z.array(effectSchema),
   sounds: z.array(cueSchema), captions: z.boolean(), locked: z.array(trackSchema),
   proofreadingReference: z.string().trim().max(5000).optional(),
+  catalog: catalogSchema.optional(),
 })
 export type Project = z.infer<typeof projectSchema>
 export type Asset = z.infer<typeof assetSchema>
@@ -111,12 +119,29 @@ export function clipAt(project: Project, seconds: number) {
 export function readProject(value: unknown) {
   const project = projectSchema.parse(value)
   const assets = new Map(project.assets.map((asset) => [asset.id, asset]))
-  for (const collection of [project.assets, project.clips, project.effects, project.sounds]) {
+  const people = project.catalog?.people ?? []
+  const programs = project.catalog?.programs ?? []
+  for (const collection of [project.assets, project.clips, project.effects, project.sounds, people, programs]) {
     if (new Set(collection.map((item) => item.id)).size !== collection.length) throw new Error('工程包含重复 ID')
+  }
+  const personIds = new Set(people.map((item) => item.id))
+  const programIds = new Set(programs.map((item) => item.id))
+  for (const asset of project.assets) {
+    const record = asset.record
+    if (!record) continue
+    if (new Set(record.scenes.map((scene) => scene.id)).size !== record.scenes.length
+      || record.scenes.some((scene) => scene.time > asset.duration + 1e-6)) {
+      throw new Error('素材场记包含重复 ID 或超出素材范围')
+    }
+    if (record.people.some((person) => !personIds.has(person))
+      || (record.program && !programIds.has(record.program))) throw new Error('素材档案引用了不存在的人物或节目')
   }
   for (const clip of project.clips) {
     const asset = assets.get(clip.assetId)
-    if (!asset || clip.to > asset.duration + 1e-6) throw new Error('视频片段超出素材范围')
+    if (!asset || asset.kind === 'audio' || clip.to > asset.duration + 1e-6) throw new Error('视频片段超出素材范围')
+  }
+  if (project.sounds.some((cue) => cue.assetId && assets.get(cue.assetId)?.kind !== 'audio')) {
+    throw new Error('音轨引用了不存在的音频素材')
   }
   return project
 }
@@ -136,6 +161,7 @@ export const commands = {
   edit_effect: z.object({ id, ...z.object(effectProps).partial().shape, animation: animationSchema.nullish() }),
   delete_effect: z.object({ id }),
   add_sound: z.object(soundProps),
+  add_asset_sound: z.object({ assetId: id, start: seconds, volume: soundProps.volume }),
   edit_sound: z.object({ id, ...z.object(soundProps).partial().shape }),
   delete_sound: z.object({ id }),
   set_captions: z.object({ enabled: z.boolean() }),
@@ -149,7 +175,7 @@ const editableTrack: Record<CommandName, Track> = {
   insert_clip: 'video', split_clip: 'video', edit_clip: 'video', delete_clip: 'video', move_clip: 'video',
   trim_dialogue_gaps: 'video', split_clip_at_scenes: 'video',
   add_effect: 'effects', edit_effect: 'effects', delete_effect: 'effects',
-  add_sound: 'sound', edit_sound: 'sound', delete_sound: 'sound', set_captions: 'captions', edit_caption_text: 'captions',
+  add_sound: 'sound', edit_sound: 'sound', delete_sound: 'sound', set_captions: 'captions', edit_caption_text: 'captions', add_asset_sound: 'sound',
 }
 
 type Clip = z.infer<typeof clipSchema>
@@ -200,7 +226,7 @@ function trimDialogueGaps(project: Project, input: z.output<typeof commands.trim
 
   const protectedRanges = [
     ...project.effects.map((effect) => ({ start: effect.start, end: effect.start + effect.duration })),
-    ...project.sounds.map((sound) => ({ start: sound.start, end: sound.start + cueLength[sound.preset] })),
+    ...project.sounds.map((sound) => ({ start: sound.start, end: sound.start + cueDuration(project, sound) })),
   ]
   const cuts: { from: number; to: number }[] = []
   let previousEnd = lines[0].end
@@ -326,11 +352,18 @@ export function applyCommand(project: Project, name: CommandName, input: unknown
       next.sounds.push({ id: crypto.randomUUID(), ...data, start: frame(data.start) })
       break
     }
+    case 'add_asset_sound': {
+      const data = commands.add_asset_sound.parse(input)
+      if (data.start >= projectDuration(next)) throw new Error('音频起点超出了时间线')
+      next.sounds.push({ id: crypto.randomUUID(), ...data, start: frame(data.start) })
+      break
+    }
     case 'edit_sound': {
       const data = commands.edit_sound.parse(input)
       if (data.start !== undefined && data.start >= projectDuration(next)) throw new Error('音效起点超出了时间线')
       const index = indexOf(next.sounds, data.id)
       next.sounds[index] = { ...next.sounds[index], ...data }
+      if (data.preset !== undefined) delete next.sounds[index].assetId
       if (data.start !== undefined) next.sounds[index].start = frame(data.start)
       break
     }
@@ -376,3 +409,6 @@ export function parseSubtitles(contents: string): Transcript[] {
 }
 
 export const cueLength = { ding: 0.36, whoosh: 0.46, hit: 0.24 }
+
+export const cueDuration = (project: Project, cue: Cue) =>
+  cue.preset ? cueLength[cue.preset] : project.assets.find((asset) => asset.id === cue.assetId)?.duration ?? 0

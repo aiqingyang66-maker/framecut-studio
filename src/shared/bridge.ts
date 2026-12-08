@@ -2,6 +2,8 @@ import { z } from 'zod'
 import type { GeneratedFile, GenerationOperation, GenerationProgress, GenerationReference, GenerationRequest, ReferenceKind } from './generation'
 import { type Asset, type Project, type Transcript } from './project'
 import type { ReviewResult } from './review'
+import type { OnlineResult, OnlineSearch } from './online'
+import type { ClapQuery, ClapRank, ClapStatus } from './clap'
 
 export const settingsSchema = z.object({
   modelProvider: z.enum(['openai', 'claude-code']).default('openai'),
@@ -61,6 +63,12 @@ export type Bridge = {
   saveGeneratedFile: (id: string) => Promise<string | null>
   onGenerationProgress: (listener: (progress: GenerationProgress) => void) => () => void
   importVideos: () => Promise<{ assets: Asset[]; errors: string[] }>
+  searchOnline: (input: OnlineSearch) => Promise<OnlineResult[]>
+  fetchOnlineAsset: (id: string) => Promise<Asset>
+  openOnlineSource: (id: string) => Promise<void>
+  clapStatus: () => Promise<ClapStatus>
+  setupClap: () => Promise<ClapStatus>
+  rankClap: (project: Project, query: ClapQuery) => Promise<ClapRank>
   relink: (asset: Asset) => Promise<Asset | null>
   proxy: (id: string) => Promise<void>
   importSubtitles: () => Promise<Transcript[] | null>
@@ -76,6 +84,6 @@ export type Bridge = {
   testModel: (settings: Settings, key: string, clear: boolean) => Promise<void>
   pickWhisper: (kind: 'exe' | 'model') => Promise<string | null>
   chat: (project: Project, context: AiContext) => Promise<{ project: Project; reply: string; edits: number }>
-  cancel: (kind: 'ai' | 'export' | 'transcribe' | 'inspect' | 'model-test') => Promise<void>
+  cancel: (kind: 'ai' | 'export' | 'transcribe' | 'inspect' | 'model-test' | 'clap') => Promise<void>
   onEvent: (listener: (event: UiEvent) => void) => () => void
 }

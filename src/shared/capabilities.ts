@@ -1,6 +1,6 @@
 import { isModelConfigured, supportsGeminiVideo, transcriptionProvider, type Settings } from './bridge'
 
-type Implementation = 'editor' | 'partial' | 'model' | 'frames' | 'transcription' | 'generation' | 'video-analysis'
+type Implementation = 'editor' | 'partial' | 'model' | 'frames' | 'transcription' | 'generation' | 'video-analysis' | 'clap'
 type Capability = readonly [name: string, implementation?: Implementation, detail?: string]
 
 export const capabilityGroups = [
@@ -9,13 +9,18 @@ export const capabilityGroups = [
     ['台词理解', 'model', '读取导入或转录的台词'], ['画面理解', 'frames', '按时间点提取画面'],
     ['视频理解', 'video-analysis'], ['镜头切分', 'editor', 'FFmpeg 检测镜头突变并切分'],
     ['画面质量检查', 'partial', '本地检测黑场和静止画面'], ['认人（人脸）'], ['说话人识别'],
-    ['音乐听感'], ['人物跟踪'],
+    ['音乐听感', 'clap', '素材库 · CLAP 音频与文字相似度'], ['人物跟踪'],
   ] },
   { title: '素材管理', capabilities: [
-    ['素材档案（场记库）'], ['人物库'], ['素材搜索', 'editor', '按素材名和台词查找工程内的视频'], ['人名、节目名清单'],
+    ['素材档案（场记库）', 'editor', '素材库 · 素材备注和按源时间记录场记'], ['人物库', 'editor', '素材库 · 关联素材中的人物'],
+    ['素材搜索', 'editor', '按名称、台词、场记、节目或人物查找工程素材'], ['人名、节目名清单', 'editor', '随工程保存 · 可新增、修改和删除'],
   ] },
   { title: '联网检索', capabilities: [
-    ['音效检索'], ['图片检索'], ['视频素材检索'], ['配乐检索'], ['资料检索'],
+    ['音效检索', 'editor', 'Wikimedia Commons 或 Freesound（后者需 API Token）'],
+    ['图片检索', 'editor', 'Wikimedia Commons · 支持 JPEG、PNG、WebP 导入'],
+    ['视频素材检索', 'editor', 'Wikimedia Commons · 支持 WebM、Ogg 和 MP4 等导入'],
+    ['配乐检索', 'editor', 'Wikimedia Commons 或 Freesound（后者需 API Token）'],
+    ['资料检索', 'editor', 'Wikipedia 中英文搜索 · 打开来源页面'],
   ] },
   { title: 'AI 生成', capabilities: [
     ['视频生成', 'generation'], ['图像生成和编辑', 'generation'], ['语音合成与声音克隆', 'generation'],
@@ -45,7 +50,7 @@ type ConfiguredCapability = {
   configurable?: boolean
 }
 
-export function capabilityStatus(capability: Capability, settings: Settings, hasSenseVoice: boolean, generationEnabled = false): ConfiguredCapability {
+export function capabilityStatus(capability: Capability, settings: Settings, hasSenseVoice: boolean, generationEnabled = false, hasClap = false): ConfiguredCapability {
   const [, implementation, detail = ''] = capability
   const hasModel = isModelConfigured(settings)
   const claude = settings.modelProvider === 'claude-code'
@@ -55,6 +60,8 @@ export function capabilityStatus(capability: Capability, settings: Settings, has
       return { status: '可用', detail }
     case 'partial':
       return { status: '部分可用', detail }
+    case 'clap':
+      return { status: hasClap ? '可用' : '需配置', detail: hasClap ? detail : `${detail} · 需在「音乐相似度」中准备模型` }
     case 'transcription':
       if (transcriptionProvider(settings) === 'sensevoice') {
         return hasSenseVoice

@@ -1,6 +1,6 @@
 import { useRef, useState, type PointerEvent } from 'react'
 import { Captions, Film, Lock, LockOpen, Minus, Plus, Sparkles, Volume2 } from 'lucide-react'
-import { clamp, clipLayout, cueLength, frame, projectDuration, timelineTranscript, type Project, type Track } from '../shared/project'
+import { clamp, clipLayout, cueDuration, frame, projectDuration, timelineTranscript, type Project, type Track } from '../shared/project'
 import type { Selection } from '../shared/bridge'
 import { timecode } from './format'
 import { EdigentIcon } from './EdigentIcon'
@@ -33,7 +33,8 @@ export function Timeline(props: {
     { track: 'video', name: '视频', icon: Film, blocks: clipLayout(project)
       .map((clip) => ({ ...clip, name: assets.get(clip.assetId) ?? '素材' })) },
     { track: 'sound', name: '音效', icon: Volume2, blocks: project.sounds.map((cue) => ({
-      id: cue.id, name: cueNames[cue.preset], start: cue.start, end: cue.start + cueLength[cue.preset],
+      id: cue.id, name: cue.preset ? cueNames[cue.preset] : assets.get(cue.assetId!) ?? '音频素材',
+      start: cue.start, end: Math.min(duration, cue.start + cueDuration(project, cue)),
     })) },
   ]
   const snapPointer = (event: PointerEvent<HTMLDivElement>) => {

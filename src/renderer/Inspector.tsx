@@ -136,9 +136,9 @@ export function Inspector(props: {
       <NumberField label="纵向位置 %" value={effect.y * 100} min={5} max={95} step={1} update={(y) => command('edit_effect', { id: effect.id, y: y / 100 })}/>
     </fieldset>}
     {sound && <fieldset disabled={props.busy || project.locked.includes('sound')} className="properties" key={sound.id}>
-      <label className="property-row"><span>音效</span><select value={sound.preset} onChange={(e) => command('edit_sound', { id: sound.id, preset: e.target.value })}>
+      {sound.preset ? <label className="property-row"><span>音效</span><select value={sound.preset} onChange={(e) => command('edit_sound', { id: sound.id, preset: e.target.value })}>
         <option value="ding">叮</option><option value="whoosh">掠过</option><option value="hit">重击</option>
-      </select></label>
+      </select></label> : <div className="property-row"><span>音频素材</span>{project.assets.find((asset) => asset.id === sound.assetId)?.name}</div>}
       <NumberField label="开始（秒）" value={sound.start} update={(start) => command('edit_sound', { id: sound.id, start })}/>
       <NumberField label="音量" value={sound.volume} max={1} step={0.05} update={(volume) => command('edit_sound', { id: sound.id, volume })}/>
     </fieldset>}

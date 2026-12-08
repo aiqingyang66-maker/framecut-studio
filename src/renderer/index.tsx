@@ -13,6 +13,9 @@ import {
 import { Inspector } from './Inspector'
 import { EdigentIcon } from './EdigentIcon'
 import { Generation, type GenerationPage } from './Generation'
+import { AssetRecords } from './AssetRecords'
+import { OnlineLibrary } from './OnlineLibrary'
+import { MusicSearch } from './MusicSearch'
 import { Preview } from './Preview'
 import { QualityReview, type ReviewMode } from './QualityReview'
 import { Settings } from './Settings'
@@ -58,6 +61,9 @@ function App() {
   const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null)
   const [showSettings, setShowSettings] = useState(false)
   const [generationPage, setGenerationPage] = useState<GenerationPage | null>(null)
+  const [showRecords, setShowRecords] = useState(false)
+  const [showOnline, setShowOnline] = useState(false)
+  const [showMusic, setShowMusic] = useState(false)
   const [review, setReview] = useState<Review | null>(null)
   const [configured, setConfigured] = useState(false)
   const [canSendVideo, setCanSendVideo] = useState(false)
@@ -70,7 +76,7 @@ function App() {
   const duration = projectDuration(project)
   const dirty = saved !== project
   const selectedAsset = project.assets.find((asset) => asset.id === assetId)
-  const foundAssets = useMemo(() => searchAssets(project.assets, assetQuery), [project.assets, assetQuery])
+  const foundAssets = useMemo(() => searchAssets(project.assets, assetQuery, project.catalog), [project.assets, assetQuery, project.catalog])
   const clip = selection?.track === 'video' && project.clips.some((item) => item.id === selection.id) ? selection : null
   useEffect(() => setAttachVideo(undefined), [clip?.id])
 
@@ -218,6 +224,13 @@ function App() {
   const appendClip = (asset: Asset) => {
     if (active.current) return
     try {
+      if (asset.kind === 'audio') {
+        const next = applyCommand(project, 'add_asset_sound', { assetId: asset.id, start: effectStart(), volume: .75 })
+        commit(next)
+        setSelection({ track: 'sound', id: next.sounds.at(-1)!.id })
+        setPlaying(false)
+        return
+      }
       const next = applyCommand(project, 'insert_clip', { assetId: asset.id })
       commit(next)
       setSelection({ track: 'video', id: next.clips.at(-1)!.id })
@@ -231,7 +244,7 @@ function App() {
       const asset = await api.relink(selectedAsset)
       if (!asset) return
       const replace = (item: Project) => ({ ...item, assets: item.assets.map((old) => old.id === asset.id
-        ? { ...old, name: asset.name, path: asset.path, hasAudio: asset.hasAudio }
+        ? { ...old, path: asset.path, hasAudio: asset.hasAudio }
         : old) })
       setHistory((old) => ({ present: replace(old.present), past: old.past.map(replace), future: old.future.map(replace) }))
       setProxies((old) => ({ ...old, [asset.id]: 0 }))
@@ -360,7 +373,7 @@ function App() {
 
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
-      if (showSettings || generationPage || review || document.activeElement?.matches('input,textarea,select,[contenteditable]')) return
+      if (showSettings || showRecords || showOnline || showMusic || generationPage || review || document.activeElement?.matches('input,textarea,select,[contenteditable]')) return
       if (event.key === 'Escape' && drawing) setDrawing(false)
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); save(event.shiftKey) }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') { event.preventDefault(); historyStep(event.shiftKey) }
@@ -405,28 +418,34 @@ function App() {
         <section className="media-library" aria-label="素材库">
           <header className="panel-bar"><span><Film size={15}/> 素材库</span><ChevronDown size={14}/></header>
           <div className="media-tools">
-            <button className="btn import-btn" disabled={Boolean(busy)} onClick={importVideo}><Plus size={16}/> 导入视频</button>
-            <button className="btn" disabled={Boolean(busy)} onClick={() => { setPlaying(false); setGenerationPage('create') }}>
-              <Sparkles size={15}/> AI 生成
-            </button>
+            <div className="library-actions">
+              <button className="btn" disabled={Boolean(busy)} onClick={importVideo}><Plus size={16}/> 导入</button>
+              <button className="btn" disabled={Boolean(busy)} onClick={() => { setPlaying(false); setShowRecords(true) }}>档案与人物</button>
+              <button className="btn" disabled={Boolean(busy)} onClick={() => { setPlaying(false); setShowOnline(true) }}>在线检索</button>
+              <button className="btn" disabled={Boolean(busy)} onClick={() => { setPlaying(false); setShowMusic(true) }}>音乐相似度</button>
+              <button className="btn" disabled={Boolean(busy)} onClick={() => { setPlaying(false); setGenerationPage('create') }}>
+                <Sparkles size={15}/> AI 生成
+              </button>
+            </div>
             {project.assets.length > 0 && <input className="asset-search" type="search" aria-label="搜索素材"
-              value={assetQuery} maxLength={200} onChange={(event) => setAssetQuery(event.target.value)} placeholder="搜索文件名或台词"/>}
+              value={assetQuery} maxLength={200} onChange={(event) => setAssetQuery(event.target.value)} placeholder="搜索素材、台词、场记或人物"/>}
           </div>
           <div className="assets">
             {!project.assets.length && <p className="library-empty">导入视频后，点素材旁的加号放入时间线。</p>}
             {!!project.assets.length && !foundAssets.length && <p className="library-empty">没有匹配的素材。</p>}
             {foundAssets.map(({ asset, match }) => <div key={asset.id} className={`asset ${asset.id === assetId ? 'active' : ''}`}>
-              <button className="asset-select" title={asset.name} onClick={() => setAssetId(asset.id)}><span className="asset-icon"><Film size={16}/></span>
+              <button className="asset-select" title={asset.name} onClick={() => setAssetId(asset.id)}><span className="asset-icon">{asset.kind === 'audio' ? <Volume2 size={16}/> : <Film size={16}/>}</span>
                 <span className="asset-info"><strong>{asset.name}</strong><small title={match?.text}>
                   {match ? `${timecode(match.start)} · ${match.text}` : `${timecode(asset.duration)}${asset.transcript.length ? ' · 有台词' : ''}`}
                 </small></span></button>
-              <button className="icon-btn" title="添加到时间线" disabled={Boolean(busy)} onClick={() => appendClip(asset)}><Plus size={16}/></button>
+              <button className="icon-btn" title={asset.kind === 'audio' && !duration ? '先将画面加入时间线' : '添加到时间线'} disabled={Boolean(busy) || (asset.kind === 'audio' && !duration)}
+                onClick={() => appendClip(asset)}><Plus size={16}/></button>
             </div>)}
           </div>
           {selectedAsset && <div className="asset-tools">
             <button className="btn" title="导入该素材的 SRT 或 VTT" disabled={Boolean(busy)} onClick={() => subtitles(false)}><Captions size={14}/> 字幕</button>
-            <button className="btn" title="本地转录该素材" disabled={Boolean(busy)} onClick={() => subtitles(true)}><Mic size={14}/> 转录</button>
-            <button className="icon-btn" title="重新链接原视频" disabled={Boolean(busy)} onClick={relink}><Link size={15}/></button>
+            <button className="btn" title="本地转录该素材" disabled={Boolean(busy) || !selectedAsset.hasAudio} onClick={() => subtitles(true)}><Mic size={14}/> 转录</button>
+            <button className="icon-btn" title="重新链接原素材" disabled={Boolean(busy)} onClick={relink}><Link size={15}/></button>
           </div>}
         </section>
         <Inspector project={project} selection={selection} busy={Boolean(busy)} command={command}
@@ -524,6 +543,22 @@ function App() {
       else setSelection(issue.clipId ? { track: 'video', id: issue.clipId } : null)
       setReview(null)
     }}/>}
+    {showRecords && <AssetRecords project={project} asset={selectedAsset}
+      sourceTime={(() => {
+        const current = clipAt(project, time)
+        return current && current.assetId === assetId ? current.from + (time - current.start) * current.speed : undefined
+      })()} onClose={() => setShowRecords(false)} onSave={(next) => { commit(next); setShowRecords(false) }}
+      onLocate={(source) => {
+        const match = clipLayout(project).find((item) => item.assetId === assetId && source >= item.from && source <= item.to)
+        if (match) seek(match.start + (source - match.from) / match.speed)
+        else setNotice({ text: '该时间点尚未放入时间线' })
+      }}/>}
+    {showOnline && <OnlineLibrary api={api} onClose={() => setShowOnline(false)} onImport={(asset) => {
+      commit({ ...project, assets: [...project.assets, asset] })
+      setAssetId(asset.id)
+    }}/>}
+    {showMusic && <MusicSearch api={api} project={project} selected={assetId} onClose={() => setShowMusic(false)}
+      onSelect={(id) => { setAssetId(id); setAssetQuery(''); setShowMusic(false) }}/>}
     {generationPage && <Generation api={api} initialPage={generationPage} onClose={() => setGenerationPage(null)} onImport={(asset) => {
       commit({ ...project, assets: [...project.assets, asset] }); setAssetId(asset.id); setAssetQuery('')
     }}/>}

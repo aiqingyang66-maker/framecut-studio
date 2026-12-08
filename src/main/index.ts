@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, protocol, safeStorage, type OpenDialogOptions } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, protocol, safeStorage, shell, type OpenDialogOptions } from 'electron'
 import { createReadStream } from 'node:fs'
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -6,6 +6,7 @@ import { basename, extname, isAbsolute, join, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { z } from 'zod'
 import { aiContextSchema, defaultSettings, qualityReviewKind, settingsSchema, supportsGeminiVideo, transcriptionProvider, type Settings, type UiEvent } from '../shared/bridge'
+import { clapQuerySchema } from '../shared/clap'
 import { assetSchema, clipLayout, parseSubtitles, readProject, type Asset, type Project } from '../shared/project'
 import { faceReviewDataSchema, reviewFaceObstructions } from '../shared/face-review'
 import { runAgent } from './agent'
@@ -15,13 +16,18 @@ import { prepareGeminiVideo, understandGeminiVideo } from './gemini-video'
 import { createModel, modelEndpoint, testModelConnection } from './model'
 import { reviewSubtitlesWithModel } from './subtitle-review'
 import { hasSenseVoice, transcribeSenseVoice } from './sensevoice'
-import { analyzeVideoClip, checkVideoPath, exportMovie, grabFrame, inspectMedia, makeProxy, makeSounds, mediaTool } from './media'
+import { analyzeVideoClip, audioExtensions, checkAudioPath, checkVideoPath, exportMovie, grabFrame, inspectAudio, inspectMedia, makeProxy, makeSounds, mediaTool } from './media'
+import { onlineLibrary, storeOnlineAsset } from './online'
+import { clapStatus, rankMusic, setupClap } from './clap'
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'framecut-media', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true } },
 ])
 const supportedVideos = ['mp4', 'mov', 'mkv', 'webm', 'm4v', 'avi', 'mts']
 const videoFilter = { name: '视频', extensions: supportedVideos }
+const audioFilter = { name: '音频', extensions: audioExtensions }
+const mediaFilter = { name: '视频或音频', extensions: [...supportedVideos, ...audioExtensions] }
+const online = onlineLibrary()
 let window: BrowserWindow
 let projectPath: string | null = null
 let soundsPath: string
@@ -30,9 +36,11 @@ const assetPaths = new Map<string, string>()
 const proxyPaths = new Map<string, string>()
 const jobs = new Map<string, AbortController>()
 const localModels = () => join(app.isPackaged ? process.resourcesPath : join(app.getAppPath(), '.models'), 'SenseVoiceSmall')
+const clapDirectory = () => join(app.getPath('userData'), 'clap')
 const mimeTypes: Record<string, string> = {
   '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime',
   '.webm': 'video/webm', '.mkv': 'video/x-matroska', '.wav': 'audio/wav',
+  '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.flac': 'audio/flac', '.ogg': 'audio/ogg', '.opus': 'audio/ogg',
 }
 
 function remember(asset: Asset) {
@@ -151,13 +159,31 @@ async function serveMedia(request: Request) {
 
 function registerHandlers() {
   registerGenerationHandlers(handle, () => window, remember)
+  handle('clap-status', () => clapStatus(clapDirectory()))
+  handle('clap-setup', () => runJob('clap', (signal) => setupClap(clapDirectory(), signal)))
+  handle('clap-rank', (value, input) => runJob('clap', (signal) => {
+    const { assets } = readProject(value)
+    const registeredAudio = assets.filter((asset) => asset.hasAudio && assetPaths.get(asset.id) === asset.path)
+    return rankMusic(clapDirectory(), clapQuerySchema.parse(input), registeredAudio, signal)
+  }))
+  handle('search-online', (input) => runJob('search-online', () => online.search(input)))
+  handle('fetch-online-asset', (id) => runJob('fetch-online-asset', async () => {
+    const entry = online.get(z.string().uuid().parse(id))
+    const asset = await storeOnlineAsset(entry, join(app.getPath('userData'), 'online-assets'))
+    remember(asset)
+    return asset
+  }))
+  handle('open-online-source', async (id) => {
+    const entry = online.get(z.string().uuid().parse(id))
+    await shell.openExternal(entry.result.sourceUrl)
+  })
   handle('import', async () => {
-    const files = await openFile({ properties: ['openFile', 'multiSelections'], filters: [videoFilter] })
+    const files = await openFile({ properties: ['openFile', 'multiSelections'], filters: [mediaFilter] })
     const assets: Asset[] = []
     const errors: string[] = []
     for (const file of files) {
       try {
-        const asset = await inspectMedia(file)
+        const asset = await (audioExtensions.includes(extname(file).slice(1).toLowerCase()) ? inspectAudio(file) : inspectMedia(file))
         remember(asset)
         assets.push(asset)
       } catch (error) {
@@ -169,11 +195,12 @@ function registerHandlers() {
   handle('relink', async (value) => {
     const previous = assetSchema.parse(value)
     registered(previous.id)
-    const [file] = await openFile({ properties: ['openFile'], filters: [videoFilter] })
+    const audio = previous.kind === 'audio'
+    const [file] = await openFile({ properties: ['openFile'], filters: [audio ? audioFilter : videoFilter] })
     if (!file) return null
-    const asset = await inspectMedia(file)
-    if (asset.duration + 1e-6 < previous.duration) throw new Error('替换素材比原视频短，可能导致已剪片段超出范围')
-    const linked = { ...asset, id: previous.id, transcript: previous.transcript }
+    const asset = await (audio ? inspectAudio(file) : inspectMedia(file))
+    if (asset.duration + 1e-6 < previous.duration) throw new Error('替换文件比原素材短，可能导致已剪片段超出范围')
+    const linked = { ...previous, path: asset.path, hasAudio: asset.hasAudio }
     const result = assetSchema.parse(linked)
     remember(result)
     return result
@@ -200,8 +227,8 @@ function registerHandlers() {
     return parseSubtitles(buffer.toString(utf16 ? 'utf16le' : 'utf8'))
   })
   handle('transcribe', (id) => runJob('transcribe', async (signal) => {
-    const video = registered(id)
-    await checkVideoPath(video)
+    const media = registered(id)
+    await (audioExtensions.includes(extname(media).slice(1).toLowerCase()) ? checkAudioPath(media) : checkVideoPath(media))
     const { settings } = await loadConfig()
     const senseVoice = transcriptionProvider(settings) === 'sensevoice'
     const models = localModels()
@@ -212,7 +239,7 @@ function registerHandlers() {
       const audio = join(workspace, senseVoice ? 'audio.pcm' : 'audio.wav')
       const target = join(workspace, 'transcript')
       const format = senseVoice ? ['-af', 'aresample=async=1:first_pts=0', '-f', 's16le'] : []
-      await mediaTool('ffmpeg', ['-v', 'error', '-nostdin', '-y', '-protocol_whitelist', 'file', '-i', video,
+      await mediaTool('ffmpeg', ['-v', 'error', '-nostdin', '-y', '-protocol_whitelist', 'file', '-i', media,
         '-map', '0:a:0', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', ...format, audio], 20 * 60_000, signal)
       if (senseVoice) return await transcribeSenseVoice(audio, models, signal)
       await mediaTool(settings.whisperExe, ['-m', settings.whisperModel, '-f', audio, '-l', 'auto', '-osrt', '-of', target],
@@ -255,8 +282,9 @@ function registerHandlers() {
     if ((await stat(path)).size > 100 * 1024 * 1024) throw new Error('工程文件过大')
     const project = readProject(JSON.parse((await readFile(path, 'utf8')).replace(/^\uFEFF/, '')))
     for (const asset of project.assets) {
-      if (!isAbsolute(asset.path) || !supportedVideos.includes(extname(asset.path).slice(1).toLowerCase())) {
-        throw new Error('工程包含无效的视频路径')
+      const extensions = asset.kind === 'audio' ? audioExtensions : supportedVideos
+      if (!isAbsolute(asset.path) || !extensions.includes(extname(asset.path).slice(1).toLowerCase())) {
+        throw new Error('工程包含无效的素材路径')
       }
     }
     projectPath = path
@@ -370,7 +398,7 @@ function registerHandlers() {
       progress: (message) => event({ type: 'ai', message }),
     })
   }))
-  handle('cancel', (kind) => jobs.get(z.enum(['ai', 'export', 'transcribe', 'inspect', 'model-test']).parse(kind))?.abort())
+  handle('cancel', (kind) => jobs.get(z.enum(['ai', 'export', 'transcribe', 'inspect', 'model-test', 'clap']).parse(kind))?.abort())
 }
 
 void app.whenReady().then(async () => {

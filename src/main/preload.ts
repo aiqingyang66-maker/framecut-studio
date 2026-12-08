@@ -17,6 +17,12 @@ const bridge: Bridge = {
     return () => ipcRenderer.off('editor:generation-progress', wrapped)
   },
   importVideos: () => call('import'),
+  searchOnline: (input) => call('search-online', input),
+  fetchOnlineAsset: (id) => call('fetch-online-asset', id),
+  openOnlineSource: (id) => call('open-online-source', id),
+  clapStatus: () => call('clap-status'),
+  setupClap: () => call('clap-setup'),
+  rankClap: (project, query) => call('clap-rank', project, query),
   relink: (asset) => call('relink', asset),
   proxy: (id) => call('proxy', id),
   importSubtitles: () => call('subtitles'),

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Clapperboard, Maximize, Pause, Play, Video } from 'lucide-react'
-import { canvasSize, clipAt, clipCamera, clamp, cueLength, fps, projectDuration, timelineTranscript, type DrawPoint, type Project } from '../shared/project'
+import { canvasSize, clipAt, clipCamera, clamp, cueDuration, fps, projectDuration, timelineTranscript, type DrawPoint, type Project } from '../shared/project'
 import { overlaySvg } from '../shared/overlay'
 import { timecode } from './format'
 import { DrawingSurface } from './DrawingSurface'
@@ -41,15 +41,17 @@ export function Preview(props: {
   useEffect(() => {
     for (const [key, element] of players.current) {
       const cue = project.sounds.find((item) => item.id === key)
-      if (!playing || !cue || time < cue.start || time >= cue.start + cueLength[cue.preset]) {
+      if (!playing || !cue || time < cue.start || time >= cue.start + cueDuration(project, cue)) {
         element.pause()
         players.current.delete(key)
+      } else {
+        element.volume = cue.volume
       }
     }
     if (playing) {
       for (const cue of project.sounds) {
-        if (players.current.has(cue.id) || time < cue.start || time >= cue.start + cueLength[cue.preset]) continue
-        const element = new Audio(`framecut-media://cue/${cue.preset}`)
+        if (players.current.has(cue.id) || time < cue.start || time >= cue.start + cueDuration(project, cue)) continue
+        const element = new Audio(cue.assetId ? `framecut-media://asset/${cue.assetId}` : `framecut-media://cue/${cue.preset}`)
         element.volume = cue.volume
         element.currentTime = Math.max(0, time - cue.start)
         players.current.set(cue.id, element)
@@ -63,7 +65,7 @@ export function Preview(props: {
       }
     }
     previous.current = time
-  }, [project.sounds, playing, time])
+  }, [project, playing, time])
   useEffect(() => () => { for (const element of players.current.values()) element.pause() }, [])
 
   const { width, height } = canvasSize(project)

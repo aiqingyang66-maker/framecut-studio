@@ -210,6 +210,17 @@ button.primary:not(:disabled):hover { background: #c1afff; color: #120a2a; borde
 .settings-modal footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 .form-error { padding: 9px; border-radius: 6px; overflow-wrap: anywhere; }
 .settings-wide { width: min(760px, 100%); }
+.library-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.library-content { padding-top: 10px; }
+.library-dialog .library-search { flex: 1; min-width: 140px; }
+.library-hit { display: grid; gap: 6px; padding: 12px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.library-hit p { margin: 0; color: #bfb8cd; font-size: 12px; }
+.library-dialog .library-record { display: flex; gap: 6px; align-items: center; margin-bottom: 7px; }
+.library-dialog .library-record input { flex: 1; min-width: 0; }
+.library-dialog .library-record .scene-time { flex: 0 0 100px; }
+.library-dialog textarea { width: 100%; padding: 8px; color: inherit; background: #14131b; border: 1px solid var(--border); border-radius: 6px; resize: vertical; }
+.library-people { display: flex; flex-wrap: wrap; gap: 4px 12px; border: 1px solid var(--border); }
+.library-dialog .library-people label { margin-bottom: 4px; }
 .settings-nav { display: flex; gap: 7px; padding-top: 11px; }
 .settings-nav button[aria-pressed="true"] { color: #e6d9ff; border-color: #655383; background: #2e2540; }
 .capability-groups { margin-top: 12px; max-height: 67vh; overflow: auto; padding-right: 6px; scrollbar-color: #4b415e #1b1a23; }
