@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
+import { version } from '../../package.json'
 import {
   ArrowDownToLine, Captions, Check, ChevronDown, CircleAlert, ClipboardCheck, FilePlus2, Film, FolderOpen,
   Link, Mic, Pencil, Plus, Save, Send, Settings2, Sparkles, Square, Volume2,
@@ -611,7 +612,7 @@ function App() {
     <footer className="statusbar">
       <span><i className={busy ? 'working' : ''}/>{jobStatus || (dirty ? '未保存' : (filename || '本地工程'))}</span>
       {(busy === 'export' || busy === 'transcribe' || busy === 'inspect') && <button className="stop-link" onClick={() => void api.cancel(busy)}>停止任务</button>}
-      <span className="foot-right">Windows 桌面版 · v0.3.0</span>
+      <span className="foot-right">Windows 桌面版 · v{version}</span>
     </footer>
     {notice && <div role={notice.error ? 'alert' : 'status'} className={`toast ${notice.error ? 'error' : ''}`}>{notice.error ? <CircleAlert size={17}/> : <Check size={17}/>}<span>{notice.text}</span></div>}
     {review && <QualityReview issues={review.issues} message={review.message} error={review.error} analysis={Boolean(review.scene)} onClose={() => setReview(null)}
