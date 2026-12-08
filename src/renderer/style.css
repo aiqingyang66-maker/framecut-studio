@@ -55,7 +55,7 @@ button.primary:not(:disabled):hover { background: #c1afff; color: #120a2a; borde
 .asset-info { min-width: 0; display: flex; gap: 5px; flex-direction: column; }
 .asset-info strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .asset-info small { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.asset-tools { display: flex; gap: 5px; align-items: center; padding: 9px; }
+.asset-tools { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; padding: 9px; }
 .asset-tools .btn { height: 28px; padding: 0 7px; }
 .inspector { overflow: auto; }
 .inspector > header { position: sticky; top: 0; z-index: 1; background: var(--panel); }

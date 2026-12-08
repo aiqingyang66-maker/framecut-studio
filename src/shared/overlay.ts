@@ -1,6 +1,7 @@
-import { canvasSize, clamp, type DrawPoint, type Effect, type Project, type Transcript } from './project'
+import { canvasSize, clamp, clipAt, clipCamera, type DrawPoint, type Effect, type Project, type Transcript } from './project'
 import { titleFonts } from './typefaces'
 import { sampleAnimation } from './animation'
+import { trackingOffset } from './perception'
 
 function escapeXml(text: string) {
   return text.replace(/[\u0000-\u001f\ufffe\uffff]/gu, ' ').replace(/[&<>"']/g, (char) =>
@@ -106,11 +107,28 @@ function renderEffect(effect: Effect, age: number, width: number, height: number
   return `<g ${transform}>${badge}${lowerThird}${labels}${arrow}</g>`
 }
 
+export function trackedEffect(project: Project, effect: Effect, time: number): Effect {
+  const track = effect.faceTrack
+  if (!track || track.aspect !== project.aspect) return effect
+  const clip = clipAt(project, time)
+  if (!clip || track.assetId !== clip.assetId) return effect
+  const offset = trackingOffset(track, clip.from + (time - clip.start) * clip.speed)
+  if (!offset) return effect
+  if (!track.anchor) return { ...effect, x: clamp(effect.x + offset.dx, 0, 1), y: clamp(effect.y + offset.dy, 0, 1) }
+  const camera = clipCamera(clip, (time - clip.start) / (clip.end - clip.start))
+  const { anchor } = track
+  return {
+    ...effect,
+    x: (anchor.x + offset.dx) * camera.zoom - camera.x * (camera.zoom - 1) + effect.x - anchor.screenX,
+    y: (anchor.y + offset.dy) * camera.zoom - camera.y * (camera.zoom - 1) + effect.y - anchor.screenY,
+  }
+}
+
 export function overlaySvg(project: Project, transcript: Transcript[], time: number): string {
   const { width, height } = canvasSize(project)
   const shapes = project.effects
     .filter((effect) => time >= effect.start && time < effect.start + effect.duration)
-    .map((effect) => renderEffect(effect, time - effect.start, width, height))
+    .map((effect) => renderEffect(trackedEffect(project, effect, time), time - effect.start, width, height))
   const caption = project.captions && transcript.find((line) => time >= line.start && time < line.end)
   if (caption) {
     const { size, rows, y } = captionLayout(caption, width, height)

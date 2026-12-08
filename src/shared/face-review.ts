@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { canvasSize, clipCamera, clipLayout, fps, timelineTranscript, type Project } from './project'
 import { captionBox, effectBox, type Box, type ReviewIssue, type ReviewResult } from './review'
+import { trackedEffect } from './overlay'
 
 const unit = z.number().min(0).max(1)
 const faceBoxSchema = z.object({ x: unit, y: unit, width: unit.gt(0), height: unit.gt(0) })
@@ -33,9 +34,23 @@ function firstFrameAt(frames: FaceReviewData['assets'][number]['frames'], time: 
   return left
 }
 
-export function reviewFaceObstructions(project: Project, data: FaceReviewData): ReviewResult {
+export function reviewFaceObstructions(project: Project, data?: FaceReviewData): ReviewResult {
   const { width, height } = canvasSize(project)
-  const footage = new Map(data.assets.map((asset) => [asset.assetId, asset]))
+  const assets = data?.assets ?? project.assets.flatMap((asset) => {
+    if (!asset.faces) return []
+    const frames = new Map<number, FaceReviewData['assets'][number]['frames'][number]>()
+    for (const box of asset.faces.boxes) {
+      let sample = frames.get(box.time)
+      if (!sample) {
+        sample = { time: box.time, boxes: [] }
+        frames.set(box.time, sample)
+      }
+      sample.boxes.push(box)
+    }
+    return [{ assetId: asset.id, width: asset.faces.width, height: asset.faces.height,
+      frames: [...frames.values()].sort((a, b) => a.time - b.time) }]
+  })
+  const footage = new Map(assets.map((asset) => [asset.assetId, asset]))
   const captions = project.captions ? timelineTranscript(project) : []
   const issues: ReviewIssue[] = []
   let samples = 0
@@ -74,7 +89,7 @@ export function reviewFaceObstructions(project: Project, data: FaceReviewData): 
       })).filter((box) => box.right > box.left && box.bottom > box.top)
       for (const effect of effects) {
         if (reportedEffects.has(effect.id) || overlayTime < effect.start || overlayTime >= effect.start + effect.duration) continue
-        const box = effectBox(effect, width, height, overlayTime - effect.start)
+        const box = effectBox(trackedEffect(project, effect, overlayTime), width, height, overlayTime - effect.start)
         if (box && faces.some((face) => obstructed(box, face))) {
           reportedEffects.add(effect.id)
           issues.push({ time, clipId: clip.id, effectId: effect.id, category: '挡脸', text: `包装「${effect.text.slice(0, 36)}」可能挡脸` })

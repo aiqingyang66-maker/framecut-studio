@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Bot, Check, FolderOpen, Plug, Settings2, X } from 'lucide-react'
-import { defaultSettings, isModelConfigured, supportsGeminiVideo, transcriptionProvider, type Settings as Config, type Bridge } from '../shared/bridge'
+import { defaultSettings, isModelConfigured, supportsGeminiVideo, transcriptionProvider, type Settings as Config, type Bridge, type DefaultPerception } from '../shared/bridge'
 import { capabilityGroups, capabilityStatus } from '../shared/capabilities'
 import { mediaModelFields, type ConfiguredMediaModels } from '../shared/media-edit'
 
@@ -9,6 +9,8 @@ const mediaFields = {
   u2netModel: ['U²-Net 模型', '选择 u2netp.onnx'],
   spleeterExe: ['sherpa-onnx 程序', '选择 sherpa-onnx-offline-source-separation.exe'],
   spleeterModelDir: ['Spleeter 模型目录', '选择含两个 .fp16.onnx 的目录'],
+  superresPython: ['超分辨率 Python', '选择安装 opencv-contrib-python-headless 的 python.exe'],
+  superresModel: ['FSRCNN 2× 模型', '选择 FSRCNN_x2.pb'],
 } as const
 
 export function Settings({ api, onClose, onSaved, onOpenGeneration }: {
@@ -20,24 +22,28 @@ export function Settings({ api, onClose, onSaved, onOpenGeneration }: {
   const [generationEnabled, setGenerationEnabled] = useState(false)
   const [hasClap, setHasClap] = useState(false)
   const [mediaModels, setMediaModels] = useState<ConfiguredMediaModels>()
+  const [defaultPerception, setDefaultPerception] = useState<DefaultPerception>({ faceModels: false, speakerModel: false })
   const [key, setKey] = useState('')
   const [clear, setClear] = useState(false)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(true)
   const [checking, setChecking] = useState(false)
   const [passed, setPassed] = useState(false)
+  const [localCheck, setLocalCheck] = useState<'faces' | 'speakers' | 'faster-whisper' | null>(null)
   const [page, setPage] = useState<'model' | 'capabilities' | 'media'>('model')
   const change = <K extends keyof Config>(field: K, value: Config[K]) => {
     setData((old) => ({ ...old, [field]: value }))
     setPassed(false)
     setError('')
+    setLocalCheck(null)
   }
   useEffect(() => {
     void api.clapStatus().then(({ ready }) => setHasClap(ready)).catch(() => setHasClap(false))
-    void api.settings().then(({ hasKey, hasSenseVoice, mediaModels, ...settings }) => {
+    void api.settings().then(({ hasKey, hasSenseVoice, mediaModels, defaultPerception, ...settings }) => {
       setHasKey(hasKey)
       setHasSenseVoice(hasSenseVoice)
       setMediaModels(mediaModels)
+      setDefaultPerception(defaultPerception)
       setData(settings)
     })
       .catch((error: Error) => setError(error.message)).finally(() => setSaving(false))
@@ -56,6 +62,27 @@ export function Settings({ api, onClose, onSaved, onOpenGeneration }: {
     } catch (error) {
       setError((error as Error).message)
       setSaving(false)
+    }
+  }
+  async function chooseLocal(kind: 'python' | 'models' | 'faster-whisper') {
+    try {
+      const path = await api.pickPerception(kind)
+      if (path) change(kind === 'python' ? 'localPython' : kind === 'models' ? 'perceptionModels' : 'fasterWhisperModel', path)
+    } catch (error) {
+      setError((error as Error).message)
+    }
+  }
+  async function testLocal(kind: 'faces' | 'speakers' | 'faster-whisper') {
+    setChecking(true)
+    setLocalCheck(null)
+    setError('')
+    try {
+      await api.testPerception(data, kind)
+      setLocalCheck(kind)
+    } catch (error) {
+      setError((error as Error).message)
+    } finally {
+      setChecking(false)
     }
   }
   async function test() {
@@ -97,7 +124,7 @@ export function Settings({ api, onClose, onSaved, onOpenGeneration }: {
           <caption>{title}</caption>
           <thead><tr><th scope="col">能力</th><th scope="col">状态</th><th scope="col">模型与功能</th></tr></thead>
           <tbody>{capabilities.map((capability) => {
-            const { status, detail, configurable, mediaConfig } = capabilityStatus(capability, data, hasSenseVoice, generationEnabled, hasClap, mediaModels)
+            const { status, detail, configurable, mediaConfig } = capabilityStatus(capability, data, hasSenseVoice, generationEnabled, hasClap, mediaModels, localCheck, defaultPerception)
             return <tr key={capability[0]}>
               <th scope="row">{capability[0]}</th>
               <td><span className="capability-state" data-status={status}>{status}</span></td>
@@ -159,13 +186,33 @@ export function Settings({ api, onClose, onSaved, onOpenGeneration }: {
         <option value="auto">自动（沿用已有 Whisper 配置）</option>
         <option value="sensevoice">SenseVoiceSmall（离线 CPU）</option>
         <option value="whisper-cpp">whisper.cpp</option>
+        <option value="faster-whisper">faster-whisper（本地 CUDA）</option>
       </select></label>
       {transcriptionProvider(data) === 'sensevoice' ? <p className="review-help">{hasSenseVoice
         ? '已找到 SenseVoiceSmall。支持普通话、粤语、英语、日语和韩语，生成带时间的字幕段。'
-        : '未找到 SenseVoiceSmall。请使用完整 Windows 便携版，或在源码目录运行 npm run models:download。'}</p> : <>
+        : '未找到 SenseVoiceSmall。请使用完整 Windows 便携版，或在源码目录运行 npm run models:download。'}</p> : transcriptionProvider(data) === 'whisper-cpp' ? <>
       <label><span>whisper CLI</span><div className="modal-path"><input readOnly value={data.whisperExe} placeholder="选择 whisper-cli.exe"/><button type="button" className="icon-btn" onClick={() => void choose('exe')} title="选择转录程序"><FolderOpen size={16}/></button></div></label>
       <label><span>模型文件</span><div className="modal-path"><input readOnly value={data.whisperModel} placeholder="选择模型 .bin 文件"/><button type="button" className="icon-btn" onClick={() => void choose('model')} title="选择转录模型"><FolderOpen size={16}/></button></div></label>
-      </>}
+      </> : <label><span>CUDA 模型文件夹</span><div className="modal-path"><input readOnly value={data.fasterWhisperModel} placeholder="选择本地 medium 或 large-v3 模型文件夹"/><button type="button" className="icon-btn" disabled={checking} onClick={() => void chooseLocal('faster-whisper')} title="选择 CUDA 模型"><FolderOpen size={16}/></button></div></label>}
+      <h3>本地感知</h3>
+      <label><span>本地 Python</span><div className="modal-path"><input readOnly value={data.localPython} placeholder="选择虚拟环境中的 python.exe"/><button type="button" className="icon-btn" disabled={checking} onClick={() => void chooseLocal('python')} title="选择 Python"><FolderOpen size={16}/></button></div></label>
+      <label><span>感知模型文件夹</span><div className="modal-path">
+        <input readOnly value={data.perceptionModels} placeholder={defaultPerception.faceModels || defaultPerception.speakerModel
+          ? '使用默认模型文件夹' : '选择包含 YuNet、SFace 或 CAMPPlus 的文件夹'}/>
+        <button type="button" className="icon-btn" disabled={checking} onClick={() => void chooseLocal('models')} title="选择感知模型"><FolderOpen size={16}/></button>
+        {data.perceptionModels && <button type="button" className="btn" disabled={checking} onClick={() => change('perceptionModels', '')}>恢复默认</button>}
+      </div></label>
+      <div className="model-test">
+        <button type="button" className="btn" disabled={saving || checking || !data.localPython || (!data.perceptionModels && !defaultPerception.faceModels)} onClick={() => void testLocal('faces')}>测试人脸模型</button>
+        <button type="button" className="btn" disabled={saving || checking || (!data.perceptionModels && !defaultPerception.speakerModel) || !hasSenseVoice} onClick={() => void testLocal('speakers')}>测试说话人模型</button>
+        {transcriptionProvider(data) === 'faster-whisper' && <button type="button" className="btn"
+          disabled={saving || checking || !data.localPython || !data.fasterWhisperModel} onClick={() => void testLocal('faster-whisper')}>测试 CUDA 推理</button>}
+        {checking && <button type="button" className="btn" onClick={() => void api.cancel('model-test')}>停止测试</button>}
+        {localCheck && <span className="connection-passed" role="status">
+          {localCheck === 'faces' ? 'YuNet 和 SFace 已通过本机推理测试' :
+            localCheck === 'speakers' ? 'CAMPPlus 已通过本机推理测试' : 'faster-whisper 已通过 CUDA 推理测试'}
+        </span>}
+      </div>
       </>}
       {error && <p className="form-error" role="alert">{error}</p>}
       <footer><button type="button" className="btn" onClick={close}>取消</button><button className="btn primary" disabled={saving || checking}><Check size={16}/> 保存</button></footer>

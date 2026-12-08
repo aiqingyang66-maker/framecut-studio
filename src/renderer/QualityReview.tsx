@@ -4,7 +4,7 @@ import type { QualityReviewKind } from '../shared/bridge'
 import type { ReviewIssue } from '../shared/review'
 import { timecode } from './format'
 
-export type ReviewMode = 'layout' | 'local-subtitles' | QualityReviewKind
+export type ReviewMode = 'layout' | 'local-subtitles' | 'local-faces' | QualityReviewKind
 
 export function QualityReview({ issues, onLocate, onClose, onSplit, analysis, message, error, quality }: {
   issues: ReviewIssue[]
@@ -39,7 +39,8 @@ export function QualityReview({ issues, onLocate, onClose, onSplit, analysis, me
         <div className="review-controls">
           <button className="btn" disabled={busy} onClick={() => quality.run('layout', reference)}>版面检查</button>
           <button className="btn" disabled={busy} onClick={() => quality.run('beats', reference)} title="选择从成片起点对齐的参考音频">卡点核对…</button>
-          <button className="btn" disabled={busy} onClick={() => quality.run('faces', reference)} title="导入带时间的人脸框 JSON">挡脸检查…</button>
+          <button className="btn" disabled={busy} onClick={() => quality.run('local-faces', reference)} title="读取素材库已识别的人脸">挡脸检查</button>
+          <button className="btn" disabled={busy} onClick={() => quality.run('faces', reference)} title="导入带时间的人脸框 JSON">导入外部人脸框…</button>
         </div>
         <details className="review-reference">
           <summary>字幕校对</summary>

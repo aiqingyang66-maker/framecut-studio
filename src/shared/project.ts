@@ -4,6 +4,7 @@ import { animationSchema } from './animation'
 import { assetRecordSchema, catalogSchema } from './asset-records'
 import { provenanceSchema } from './online'
 import { clipMediaProps, gradeProps } from './media-edit'
+import { faceScanSchema, faceTrackSchema, speakerSegmentSchema } from './perception'
 
 export const fps = 30
 export const frame = (seconds: number) => Math.round(seconds * fps) / fps
@@ -12,6 +13,8 @@ const seconds = z.number().min(0).max(86400)
 const id = z.string().uuid()
 export const transcriptSchema = z.object({
   start: seconds, end: seconds, text: z.string().trim().min(1).max(6000),
+  words: z.array(z.object({ start: seconds, end: seconds, text: z.string().min(1).max(6000) })
+    .refine((word) => word.end > word.start)).max(6000).optional(),
 }).refine((item) => item.end > item.start)
 export const assetSchema = z.object({
   id, path: z.string().min(1), name: z.string().min(1), duration: seconds, hasAudio: z.boolean(),
@@ -19,6 +22,8 @@ export const assetSchema = z.object({
   record: assetRecordSchema.optional(),
   kind: z.enum(['video', 'image', 'audio']).optional(),
   provenance: provenanceSchema.optional(),
+  faces: faceScanSchema.optional(),
+  speakers: z.array(speakerSegmentSchema).optional(),
 })
 const clipProps = {
   from: seconds, to: seconds, speed: z.number().min(0.5).max(2),
@@ -50,7 +55,7 @@ const effectProps = {
   animation: animationSchema.optional(),
 }
 const soundProps = { start: seconds, preset: soundSchema, volume: z.number().min(0).max(1) }
-export const effectSchema = z.object({ id, ...effectProps })
+export const effectSchema = z.object({ id, ...effectProps, faceTrack: faceTrackSchema.optional() })
   .refine((effect) => effect.shape !== 'drawing' || effect.points !== undefined, '自由画图层至少需要两个点')
 export const cueSchema = z.object({
   id, ...soundProps, preset: soundSchema.optional(), assetId: id.optional(),
@@ -103,13 +108,19 @@ export function timelineCaptionSources(project: Project) {
       if (to <= from) return []
       const start = clip.start + (from - clip.from) / clip.speed
       const end = Math.min(clip.end, clip.start + (to - clip.from) / clip.speed)
-      return end > start ? [{ start, end, text: line.text, clipId: clip.id, assetId: clip.assetId, cueIndex }] : []
+      if (end <= start) return []
+      const words = line.words?.flatMap((word) => {
+        const first = Math.max(start, clip.start + (word.start - clip.from) / clip.speed)
+        const last = Math.min(end, clip.start + (word.end - clip.from) / clip.speed)
+        return last > first ? [{ start: first, end: last, text: word.text }] : []
+      })
+      return [{ start, end, text: line.text, clipId: clip.id, assetId: clip.assetId, cueIndex, ...(words?.length ? { words } : {}) }]
     }),
   )
 }
 
 export function timelineTranscript(project: Project): Transcript[] {
-  return timelineCaptionSources(project).map(({ start, end, text }) => ({ start, end, text }))
+  return timelineCaptionSources(project).map(({ start, end, text, words }) => ({ start, end, text, ...(words?.length ? { words } : {}) }))
 }
 
 export function clipAt(project: Project, seconds: number) {
@@ -384,6 +395,7 @@ export function applyCommand(project: Project, name: CommandName, input: unknown
       const cue = next.assets[indexOf(next.assets, assetId)].transcript[cueIndex]
       if (!cue || cue.text !== expected) throw new Error('字幕已变化，请重新校对')
       cue.text = text
+      delete cue.words
       break
     }
   }

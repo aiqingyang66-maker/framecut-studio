@@ -38,6 +38,7 @@ export function Inspector(props: {
   command: (name: CommandName, data: unknown) => void; aspect: (aspect: Project['aspect']) => void;
   beatCuts: () => void; separateStems: () => void; openRepairFrame: () => Promise<string | undefined>;
   processClip: (options: MediaDerivative) => void;
+  trackFace: (effectId: string, clear?: boolean) => void;
 }) {
   const { project, selection, command } = props
   const clip = selection?.track === 'video' ? clipLayout(project).find((item) => item.id === selection.id) : undefined
@@ -159,6 +160,10 @@ export function Inspector(props: {
           update={(size) => command('edit_effect', { id: effect.id, size })}/>}
       <NumberField label="横向位置 %" value={effect.x * 100} min={5} max={95} step={1} update={(x) => command('edit_effect', { id: effect.id, x: x / 100 })}/>
       <NumberField label="纵向位置 %" value={effect.y * 100} min={5} max={95} step={1} update={(y) => command('edit_effect', { id: effect.id, y: y / 100 })}/>
+      <div className="property-actions">
+        <button className="btn" title="跟踪包装起点画面中离包装最近的人脸" onClick={() => props.trackFace(effect.id)}>跟踪人脸</button>
+        {effect.faceTrack && <button className="btn" onClick={() => props.trackFace(effect.id, true)}>清除跟踪</button>}
+      </div>
     </fieldset>}
     {sound && <fieldset disabled={props.busy || project.locked.includes('sound')} className="properties" key={sound.id}>
       {sound.preset ? <label className="property-row"><span>音效</span><select value={sound.preset} onChange={(e) => command('edit_sound', { id: sound.id, preset: e.target.value })}>

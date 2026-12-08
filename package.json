@@ -13,7 +13,7 @@
     "test": "tsx --test tests/*.test.ts",
     "start": "electron .",
     "models:download": "node scripts/download-sensevoice.mjs",
-    "package:win": "npm run models:download && npm run build && electron-builder --win portable --x64"
+    "package:win": "npm run models:download && node scripts/download-perception.mjs && npm run build && electron-builder --win portable --x64"
   },
   "dependencies": {
     "@resvg/resvg-js": "2.6.2",
@@ -53,6 +53,10 @@
       {
         "from": ".models/SenseVoiceSmall",
         "to": "SenseVoiceSmall"
+      },
+      {
+        "from": ".models/Perception",
+        "to": "Perception"
       }
     ],
     "win": {

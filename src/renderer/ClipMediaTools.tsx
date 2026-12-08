@@ -31,6 +31,7 @@ export function ClipMediaTools({ hasAudio, beatCuts, separateStems, openRepairFr
       {hasAudio && <button className="btn" onClick={beatCuts}>按节拍切分</button>}
       {hasAudio && <button className="btn" onClick={separateStems}>导出人声与伴奏 WAV</button>}
       <button className="btn" onClick={() => processClip({ kind: 'upscale' })}>Lanczos 放大</button>
+      <button className="btn" onClick={() => processClip({ kind: 'superres' })}>FSRCNN 2× AI 超分辨率</button>
       <button className="btn" onClick={() => processClip({ kind: 'interpolate' })}>{derivativeLabel.interpolate}</button>
       <button className="btn" onClick={async () => {
         const frame = await openRepairFrame()

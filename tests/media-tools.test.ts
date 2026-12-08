@@ -10,6 +10,7 @@ import { detectBeatCuts } from '../src/main/media-beats'
 import { derivativeSchema } from '../src/shared/media-edit'
 import { renderMediaDerivative } from '../src/main/media-derivatives'
 import { maskStillImage, separateClipStems } from '../src/main/media-models'
+import { renderSuperResolution } from '../src/main/super-resolution'
 
 const signal = () => new AbortController().signal
 const ffmpeg = (...args: string[]) => mediaTool('ffmpeg', ['-v', 'error', '-y', ...args])
@@ -100,6 +101,7 @@ test('生成可读取的 2× 放大、60 FPS 补帧和指定区域修复视频',
       { op: 'flip', axis: 'horizontal' }, { op: 'grade', saturation: 0 },
     ] } })
     assert.equal(derivativeSchema.safeParse({ kind: 'recipe', recipe: { version: 1, steps: [{ op: 'movie' }] } }).success, false)
+    assert(recipeOptions.kind === 'recipe')
     await renderMediaDerivative(input, clip, recipeOptions, recipe, signal())
     await renderMediaDerivative(input, clip, { kind: 'upscale' }, upscale, signal())
     await renderMediaDerivative(input, clip, { kind: 'interpolate' }, interpolate, signal())
@@ -126,6 +128,32 @@ test('生成可读取的 2× 放大、60 FPS 补帧和指定区域修复视频',
 
 const { FRAMECUT_U2NET_PYTHON, FRAMECUT_U2NET_ONNX, FRAMECUT_U2NET_IMAGE,
   FRAMECUT_SPLEETER_EXE, FRAMECUT_SPLEETER_MODELS, FRAMECUT_SPLEETER_AUDIO } = process.env
+
+test('FSRCNN CPU 模型逐帧放大两倍，保留选中源区间与音轨', {
+  skip: !process.env.FRAMECUT_SUPERRES_PYTHON || !process.env.FRAMECUT_SUPERRES_MODEL, timeout: 120_000,
+}, async () => {
+  const work = await mkdtemp(join(tmpdir(), 'framecut-superres-test-'))
+  try {
+    const input = join(work, '输入.mp4')
+    const output = join(work, '输出.mp4')
+    await ffmpeg('-f', 'lavfi', '-i', 'testsrc2=s=80x48:r=30:d=2', '-f', 'lavfi', '-i', 'sine=frequency=400:duration=2',
+      '-c:v', 'libx264', '-c:a', 'aac', '-shortest', input)
+    const [clip] = clipLayout(await projectWithClip(input))
+    await renderSuperResolution(input, { ...clip, from: .5, to: 1.5 }, output,
+      { ...defaultSettings, superresPython: process.env.FRAMECUT_SUPERRES_PYTHON,
+        superresModel: process.env.FRAMECUT_SUPERRES_MODEL }, signal())
+    const { stdout } = await mediaTool('ffprobe', ['-v', 'error', '-show_streams', '-of', 'json', output])
+    const streams = JSON.parse(stdout.toString()).streams
+    assert.equal(streams[0].width, 160)
+    assert.equal(streams[0].height, 96)
+    assert.equal(streams[0].nb_frames, '30')
+    const asset = await inspectMedia(output)
+    assert(asset.hasAudio && Math.abs(asset.duration - 1) < .05)
+    assert((await rgbPixel(output, '0.5', 40, 20)).some((value) => value > 40))
+  } finally {
+    await rm(work, { recursive: true, force: true })
+  }
+})
 
 test('CPU U²-Net 对图片输出实际的透明和不透明像素', {
   skip: !FRAMECUT_U2NET_PYTHON || !FRAMECUT_U2NET_ONNX || !FRAMECUT_U2NET_IMAGE, timeout: 120_000,

@@ -1,17 +1,17 @@
-import { isModelConfigured, supportsGeminiVideo, transcriptionProvider, type Settings } from './bridge'
+import { isModelConfigured, supportsGeminiVideo, transcriptionProvider, type DefaultPerception, type Settings } from './bridge'
 
 import type { ConfiguredMediaModels } from './media-edit'
 
-type Implementation = 'editor' | 'partial' | 'model' | 'frames' | 'transcription' | 'generation' | 'video-analysis' | 'clap' | keyof ConfiguredMediaModels
+type Implementation = 'editor' | 'partial' | 'model' | 'frames' | 'transcription' | 'generation' | 'video-analysis' | 'clap' | 'faces' | 'speakers' | 'word-timing' | keyof ConfiguredMediaModels
 type Capability = readonly [name: string, implementation?: Implementation, detail?: string]
 
 export const capabilityGroups = [
   { title: '感知理解', capabilities: [
-    ['语音识别', 'transcription'], ['逐字对时间'],
+    ['语音识别', 'transcription'], ['逐字对时间', 'word-timing'],
     ['台词理解', 'model', '读取导入或转录的台词'], ['画面理解', 'frames', '按时间点提取画面'],
     ['视频理解', 'video-analysis'], ['镜头切分', 'editor', 'FFmpeg 检测镜头突变并切分'],
-    ['画面质量检查', 'partial', '本地检测黑场和静止画面'], ['认人（人脸）'], ['说话人识别'],
-    ['音乐听感', 'clap', '素材库 · CLAP 音频与文字相似度'], ['人物跟踪'],
+    ['画面质量检查', 'partial', '本地检测黑场和静止画面'], ['认人（人脸）', 'faces', 'YuNet 人脸框与 SFace 素材内分组'], ['说话人识别', 'speakers'],
+    ['音乐听感', 'clap', '素材库 · CLAP 音频与文字相似度'], ['人物跟踪', 'faces', 'YuNet 与 OpenCV 模板匹配 · 包装属性中启用'],
   ] },
   { title: '素材管理', capabilities: [
     ['素材档案（场记库）', 'editor', '素材库 · 素材备注和按源时间记录场记'], ['人物库', 'editor', '素材库 · 关联素材中的人物'],
@@ -36,7 +36,7 @@ export const capabilityGroups = [
     ['人像抠像', 'masking', 'U²-Net · CPU 静态图片抠像与透明 PNG'],
     ['人声分离', 'stems', 'sherpa-onnx / Spleeter · CPU 输出两路 WAV'],
     ['降噪与人声增强', 'editor', '导出时对片段应用 FFT 降噪、均衡与压缩'],
-    ['超分辨率与补帧', 'partial', 'Lanczos 放大与运动补偿至 60 FPS · AI 超分辨率待接入'],
+    ['超分辨率与补帧', 'superres', 'FSRCNN 2× CPU 超分辨率 · 另有 Lanczos 放大与 60 FPS 运动补偿'],
     ['去水印与画面修复', 'partial', '手动框选固定区域并以周边像素修复'], ['代码处理素材', 'partial', 'JSON 处理步骤 · 裁剪、翻转、调色并生成新素材'],
   ] },
   { title: '包装设计', capabilities: [
@@ -45,7 +45,7 @@ export const capabilityGroups = [
   ] },
   { title: '质量把关', capabilities: [
     ['卡点核对', 'editor', '使用 FFmpeg 和从成片起点对齐的参考音频估算强拍偏差'], ['版面检查', 'editor', '检查包装贴边和图层遮挡'],
-    ['挡脸检查', 'partial', '导入带时间的人脸框 JSON 后可定位遮挡'],
+    ['挡脸检查', 'editor', '读取素材已识别的人脸，可定位包装及字幕遮挡'],
     ['字幕校对', 'editor', '按工程参考写法核对字幕，可选用已配置的主模型'],
   ] },
 ] as const satisfies readonly { title: string; capabilities: readonly Capability[] }[]
@@ -57,7 +57,7 @@ type ConfiguredCapability = {
   mediaConfig?: boolean
 }
 
-export function capabilityStatus(capability: Capability, settings: Settings, hasSenseVoice: boolean, generationEnabled = false, hasClap = false, mediaModels?: ConfiguredMediaModels): ConfiguredCapability {
+export function capabilityStatus(capability: Capability, settings: Settings, hasSenseVoice: boolean, generationEnabled = false, hasClap = false, mediaModels?: ConfiguredMediaModels, verified?: 'faces' | 'speakers' | 'faster-whisper' | null, models?: DefaultPerception): ConfiguredCapability {
   const [, implementation, detail = ''] = capability
   const hasModel = isModelConfigured(settings)
   const claude = settings.modelProvider === 'claude-code'
@@ -71,6 +71,7 @@ export function capabilityStatus(capability: Capability, settings: Settings, has
       return { status: hasClap ? '可用' : '需配置', detail: hasClap ? detail : `${detail} · 需在「音乐相似度」中准备模型` }
     case 'masking':
     case 'stems':
+    case 'superres':
       return { status: mediaModels?.[implementation] ? '已配置' : '需配置', detail, configurable: true, mediaConfig: true }
     case 'transcription':
       if (transcriptionProvider(settings) === 'sensevoice') {
@@ -78,9 +79,26 @@ export function capabilityStatus(capability: Capability, settings: Settings, has
           ? { status: '可用', detail: 'SenseVoiceSmall · CPU 离线转录', configurable: true }
           : { status: '需配置', detail: '使用随包模型，或在源码目录下载模型', configurable: true }
       }
+      if (transcriptionProvider(settings) === 'faster-whisper') {
+        return settings.localPython && settings.fasterWhisperModel
+          ? { status: verified === 'faster-whisper' ? '可用' : '已配置', detail: 'faster-whisper · 本地 CUDA', configurable: true }
+          : { status: '需配置', detail: '选择 Python 和本地 faster-whisper 模型', configurable: true }
+      }
       return settings.whisperExe && settings.whisperModel
         ? { status: '已配置', detail: 'whisper.cpp · 本地转录', configurable: true }
         : { status: '需配置', detail: '选择 whisper.cpp 和本地模型', configurable: true }
+    case 'word-timing':
+      return transcriptionProvider(settings) === 'faster-whisper' && settings.localPython && settings.fasterWhisperModel
+        ? { status: verified === 'faster-whisper' ? '可用' : '已配置', detail: 'faster-whisper · 词级时间戳', configurable: true }
+        : { status: '需配置', detail: '切换到本地 CUDA faster-whisper', configurable: true }
+    case 'faces':
+      return settings.localPython && (settings.perceptionModels || models?.faceModels)
+        ? { status: verified === 'faces' ? '可用' : '已配置', detail, configurable: true }
+        : { status: '需配置', detail: '配置本机 OpenCV 和人脸模型', configurable: true }
+    case 'speakers':
+      return (settings.perceptionModels || models?.speakerModel) && hasSenseVoice
+        ? { status: verified === 'speakers' ? '可用' : '已配置', detail: 'Silero VAD + CAMPPlus · 素材内分组', configurable: true }
+        : { status: '需配置', detail: '配置 CAMPPlus 和随包 Silero VAD', configurable: true }
     case 'model':
       return { status: hasModel ? '已配置' : '需配置', detail: hasModel ? `${modelName} · ${detail}` : detail, configurable: true }
     case 'frames':

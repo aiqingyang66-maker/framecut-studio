@@ -3,9 +3,9 @@ import { z } from 'zod'
 export const transitionOptions = ['cut', 'black', 'white'] as const
 export type Transition = typeof transitionOptions[number]
 
-export const mediaModelFields = ['u2netPython', 'u2netModel', 'spleeterExe', 'spleeterModelDir'] as const
+export const mediaModelFields = ['u2netPython', 'u2netModel', 'spleeterExe', 'spleeterModelDir', 'superresPython', 'superresModel'] as const
 export type MediaModelField = typeof mediaModelFields[number]
-export type ConfiguredMediaModels = { masking: boolean; stems: boolean }
+export type ConfiguredMediaModels = { masking: boolean; stems: boolean; superres?: boolean }
 
 export const gradeProps = {
   brightness: z.number().min(.5).max(1.5).optional(),
@@ -44,13 +44,14 @@ export const mediaRecipeSchema = z.strictObject({
 
 export const derivativeSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('upscale') }),
+  z.object({ kind: z.literal('superres') }),
   z.object({ kind: z.literal('interpolate') }),
   z.object({ kind: z.literal('repair'), region: repairRegionSchema }),
   z.object({ kind: z.literal('recipe'), recipe: mediaRecipeSchema }),
 ])
 export type MediaDerivative = z.infer<typeof derivativeSchema>
 export const derivativeLabel: Record<MediaDerivative['kind'], string> = {
-  upscale: '放大', interpolate: '60 帧补帧', repair: '区域修复', recipe: 'JSON 素材处理',
+  upscale: '放大', superres: 'AI 超分辨率', interpolate: '60 帧补帧', repair: '区域修复', recipe: 'JSON 素材处理',
 }
 
 type TransitionClip = { frames: number; transition?: Transition }

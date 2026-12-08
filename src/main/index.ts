@@ -7,7 +7,7 @@ import { Readable } from 'node:stream'
 import { z } from 'zod'
 import { aiContextSchema, defaultSettings, qualityReviewKind, settingsSchema, supportsGeminiVideo, transcriptionProvider, type Settings, type UiEvent } from '../shared/bridge'
 import { clapQuerySchema } from '../shared/clap'
-import { assetSchema, clipLayout, parseSubtitles, readProject, type Asset, type Project } from '../shared/project'
+import { assetSchema, clipAt, clipLayout, parseSubtitles, readProject, type Asset, type Project } from '../shared/project'
 import { faceReviewDataSchema, reviewFaceObstructions } from '../shared/face-review'
 import { derivativeLabel, derivativeSchema, mediaModelFields } from '../shared/media-edit'
 import { runAgent } from './agent'
@@ -16,13 +16,16 @@ import { registerGenerationHandlers } from './generation-ipc'
 import { prepareGeminiVideo, understandGeminiVideo } from './gemini-video'
 import { createModel, modelEndpoint, testModelConnection } from './model'
 import { reviewSubtitlesWithModel } from './subtitle-review'
-import { hasSenseVoice, transcribeSenseVoice } from './sensevoice'
+import { hasSenseVoice, probeSpeakerModel, speakerSegments, transcribeSenseVoice } from './sensevoice'
 import { analyzeVideoClip, audioExtensions, checkAudioPath, checkVideoPath, exportMovie, grabFrame, inspectAudio, inspectMedia, makeProxy, makeSounds, mediaTool } from './media'
 import { onlineLibrary, storeOnlineAsset } from './online'
 import { clapStatus, rankMusic, setupClap } from './clap'
 import { detectBeatCuts } from './media-beats'
 import { renderMediaDerivative } from './media-derivatives'
+import { renderSuperResolution } from './super-resolution'
 import { configuredMediaModels, maskStillImage, separateClipStems } from './media-models'
+import { perceptionModelAvailability, perceptionWorkspace, prepareSpeakerModels, scanFaces, testFaces, trackOverlay } from './perception'
+import { checkWhisperModel, testFasterWhisper, transcribeFasterWhisper } from './perception-whisper'
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'framecut-media', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true } },
@@ -41,6 +44,8 @@ const proxyPaths = new Map<string, string>()
 const jobs = new Map<string, AbortController>()
 const localModels = () => join(app.isPackaged ? process.resourcesPath : join(app.getAppPath(), '.models'), 'SenseVoiceSmall')
 const clapDirectory = () => join(app.getPath('userData'), 'clap')
+const defaultPerceptionModels = () => join(app.isPackaged ? process.resourcesPath : join(app.getAppPath(), '.models'), 'Perception')
+const perceptionConfig = (settings: Settings) => ({ ...settings, perceptionModels: settings.perceptionModels || defaultPerceptionModels() })
 const mimeTypes: Record<string, string> = {
   '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime',
   '.webm': 'video/webm', '.mkv': 'video/x-matroska', '.wav': 'audio/wav',
@@ -253,18 +258,22 @@ function registerHandlers() {
     const media = registered(id)
     await (audioExtensions.includes(extname(media).slice(1).toLowerCase()) ? checkAudioPath(media) : checkVideoPath(media))
     const { settings } = await loadConfig()
-    const senseVoice = transcriptionProvider(settings) === 'sensevoice'
+    const provider = transcriptionProvider(settings)
+    const senseVoice = provider === 'sensevoice'
     const models = localModels()
     if (senseVoice && !await hasSenseVoice(models)) throw new Error('未找到 SenseVoiceSmall 模型。请使用完整 Windows 便携版，或在源码目录运行 npm run models:download')
-    if (!senseVoice && (!settings.whisperExe || !settings.whisperModel)) throw new Error('请先在设置中选择 whisper.cpp 程序和模型')
+    if (provider === 'whisper-cpp' && (!settings.whisperExe || !settings.whisperModel)) throw new Error('请先在设置中选择 whisper.cpp 程序和模型')
+    if (provider === 'faster-whisper') await checkWhisperModel(settings.fasterWhisperModel)
     const workspace = await mkdtemp(join(tmpdir(), 'framecut-asr-'))
     try {
       const audio = join(workspace, senseVoice ? 'audio.pcm' : 'audio.wav')
       const target = join(workspace, 'transcript')
-      const format = senseVoice ? ['-af', 'aresample=async=1:first_pts=0', '-f', 's16le'] : []
+      const format = senseVoice ? ['-af', 'aresample=async=1:first_pts=0', '-f', 's16le']
+        : provider === 'faster-whisper' ? ['-af', 'aresample=async=1:first_pts=0'] : []
       await mediaTool('ffmpeg', ['-v', 'error', '-nostdin', '-y', '-protocol_whitelist', 'file', '-i', media,
         '-map', '0:a:0', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', ...format, audio], 20 * 60_000, signal)
       if (senseVoice) return await transcribeSenseVoice(audio, models, signal)
+      if (provider === 'faster-whisper') return await transcribeFasterWhisper(audio, settings, signal)
       await mediaTool(settings.whisperExe, ['-m', settings.whisperModel, '-f', audio, '-l', 'auto', '-osrt', '-of', target],
         90 * 60_000, signal)
       return parseSubtitles(await readFile(`${target}.srt`, 'utf8'))
@@ -316,7 +325,8 @@ function registerHandlers() {
     const output = await chooseProcessedOutput(`${basename(path, extname(path))}-${derivativeLabel[options.kind]}`, 'mp4')
     if (!output) return null
     signal.throwIfAborted()
-    await renderMediaDerivative(path, clip, options, output, signal)
+    if (options.kind === 'superres') await renderSuperResolution(path, clip, output, (await loadConfig()).settings, signal)
+    else await renderMediaDerivative(path, clip, options, output, signal)
     const asset = await inspectMedia(output)
     remember(asset)
     return asset
@@ -341,6 +351,36 @@ function registerHandlers() {
     if (!directory) return null
     signal.throwIfAborted()
     return separateClipStems(path, clip, directory, settings, signal)
+  }))
+  handle('scan-faces', (value) => runJob('inspect', async (signal) => {
+    const asset = assetSchema.parse(value)
+    if (registered(asset.id) !== asset.path) throw new Error('素材已失效，请重新链接')
+    const verified = await inspectMedia(asset.path)
+    return scanFaces({ ...asset, duration: verified.duration }, perceptionConfig((await loadConfig()).settings), signal)
+  }))
+  handle('scan-speakers', (id) => runJob('inspect', async (signal) => {
+    const video = registered(id)
+    await (audioExtensions.includes(extname(video).slice(1).toLowerCase()) ? checkAudioPath(video) : checkVideoPath(video))
+    const { settings } = await loadConfig()
+    return perceptionWorkspace(async (cwd) => {
+      await prepareSpeakerModels(perceptionConfig(settings).perceptionModels, localModels(), cwd)
+      const audio = join(cwd, 'audio.pcm')
+      await mediaTool('ffmpeg', ['-v', 'error', '-nostdin', '-protocol_whitelist', 'file', '-i', video,
+        '-map', '0:a:0', '-af', 'aresample=async=1:first_pts=0', '-ac', '1', '-ar', '16000', '-f', 's16le', audio],
+      20 * 60_000, signal)
+      return speakerSegments(audio, cwd, signal)
+    })
+  }))
+  handle('track-overlay', (value, effectId) => runJob('inspect', async (signal) => {
+    const project = readProject(value)
+    const id = z.string().uuid().parse(effectId)
+    const effect = project.effects.find((item) => item.id === id)
+    if (!effect || project.locked.includes('effects')) throw new Error('请选中可编辑的包装')
+    const clip = clipAt(project, effect.start)
+    const asset = project.assets.find((item) => item.id === clip?.assetId)
+    if (!asset || registered(asset.id) !== asset.path) throw new Error('请把包装的起点放在已链接的视频片段内')
+    await checkVideoPath(asset.path)
+    return trackOverlay(project, effect, asset, perceptionConfig((await loadConfig()).settings), signal)
   }))
   handle('open', async () => {
     const [path] = await openFile({ properties: ['openFile'], filters: [{ name: 'FrameCut 工程', extensions: ['json'] }] })
@@ -403,14 +443,16 @@ function registerHandlers() {
   }))
   handle('settings', async () => {
     const config = await loadConfig()
-    return { ...config.settings, hasKey: Boolean(config.encryptedKey), hasSenseVoice: await hasSenseVoice(localModels()),
+    const [hasSpeech, defaultPerception] = await Promise.all([hasSenseVoice(localModels()), perceptionModelAvailability(defaultPerceptionModels())])
+    return { ...config.settings, hasKey: Boolean(config.encryptedKey), hasSenseVoice: hasSpeech, defaultPerception,
       mediaModels: await configuredMediaModels(config.settings) }
   })
   handle('pick-media-model', async (value) => {
     const field = z.enum(mediaModelFields).parse(value)
     const [file] = await openFile(field === 'spleeterModelDir' ? { properties: ['openDirectory'] } : {
       properties: ['openFile'],
-      filters: field === 'u2netModel' ? [{ name: 'ONNX 模型', extensions: ['onnx'] }] : [{ name: '程序', extensions: ['exe'] }],
+      filters: field === 'u2netModel' ? [{ name: 'ONNX 模型', extensions: ['onnx'] }]
+        : field === 'superresModel' ? [{ name: 'FSRCNN 模型', extensions: ['pb'] }] : [{ name: '程序', extensions: ['exe'] }],
     })
     return file ?? null
   })
@@ -421,12 +463,30 @@ function registerHandlers() {
       : [{ name: 'Whisper 模型', extensions: ['bin'] }] })
     return path ?? null
   })
+  handle('pick-perception', async (value) => {
+    const kind = z.enum(['python', 'models', 'faster-whisper']).parse(value)
+    const [path] = await openFile(kind === 'python'
+      ? { properties: ['openFile'], filters: [{ name: 'Python', extensions: ['exe'] }] }
+      : { properties: ['openDirectory'] })
+    return path ?? null
+  })
+  handle('test-perception', (value, kind) => runJob('model-test', async (signal) => {
+    const settings = perceptionConfig(settingsSchema.parse(value))
+    const test = z.enum(['faces', 'speakers', 'faster-whisper']).parse(kind)
+    if (test === 'faces') await testFaces(settings, signal)
+    else if (test === 'faster-whisper') await testFasterWhisper(settings, signal)
+    else await perceptionWorkspace(async (cwd) => {
+      await prepareSpeakerModels(settings.perceptionModels, localModels(), cwd)
+      await probeSpeakerModel(cwd, signal)
+    })
+  }))
   handle('save-settings', async (value, keyValue, clear) => {
     const settings: Settings = settingsSchema.parse(value)
     const key = apiKeySchema.parse(keyValue)
     if (settings.apiBase) modelEndpoint(settings.apiBase)
     const old = await loadConfig()
-    if ([settings.whisperExe, settings.whisperModel].some((p) => p && !isAbsolute(p))) throw new Error('请选择完整的本地路径')
+    if ([settings.whisperExe, settings.whisperModel, settings.localPython, settings.perceptionModels, settings.fasterWhisperModel]
+      .some((p) => p && !isAbsolute(p))) throw new Error('请选择完整的本地路径')
     if (key && !safeStorage.isEncryptionAvailable()) throw new Error('Windows 密钥存储当前不可用')
     const encryptedKey = key ? safeStorage.encryptString(key).toString('base64')
       : clear === true || old.settings.apiBase !== settings.apiBase ? '' : old.encryptedKey

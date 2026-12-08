@@ -13,13 +13,15 @@ const fileExists = async (path: string) => isAbsolute(path) && await stat(path).
 
 export async function configuredMediaModels(settings: Settings) {
   const { u2netPython = '', u2netModel = '', spleeterExe = '', spleeterModelDir = '' } = settings
+  const superres = await fileExists(settings.superresPython ?? '') && await fileExists(settings.superresModel ?? '') &&
+    extname(settings.superresModel ?? '').toLowerCase() === '.pb'
   const [python, net, exe, ...stems] = await Promise.all([
     /^python(?:3(?:\.\d+)?)?\.exe$/i.test(basename(u2netPython)) && fileExists(u2netPython),
     extname(u2netModel).toLowerCase() === '.onnx' && fileExists(u2netModel),
     basename(spleeterExe).toLowerCase() === sherpaExe && fileExists(spleeterExe),
     ...spleeterFiles.map((file) => fileExists(join(spleeterModelDir, file))),
   ])
-  return { masking: Boolean(python && net), stems: Boolean(exe && stems.every(Boolean)) }
+  return { masking: Boolean(python && net), stems: Boolean(exe && stems.every(Boolean)), superres }
 }
 
 export async function maskStillImage(path: string, output: string, settings: Settings, signal: AbortSignal) {

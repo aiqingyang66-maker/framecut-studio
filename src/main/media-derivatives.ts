@@ -27,7 +27,7 @@ async function dimensions(path: string, signal: AbortSignal) {
 }
 
 export async function renderMediaDerivative(path: string, clip: ReturnType<typeof clipLayout>[number],
-  options: MediaDerivative, output: string, signal: AbortSignal) {
+  options: Exclude<MediaDerivative, { kind: 'superres' }>, output: string, signal: AbortSignal) {
   await checkVideoPath(path)
   const duration = (clip.to - clip.from).toFixed(6)
   const even = (size: number) => Math.floor(size / 2) * 2

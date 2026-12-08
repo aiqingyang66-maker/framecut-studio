@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { commands, applyCommand, clipAt, clipLayout, projectDuration, timelineTranscript, type CommandName, type Project } from '../shared/project'
 import { type AiContext, type ClipAnalysis, type Settings } from '../shared/bridge'
 import { reviewProject } from '../shared/review'
+import { reviewFaceObstructions } from '../shared/face-review'
 import { searchAssets } from '../shared/search'
 import { createModel, defineTool, type ImagePart as Part, type Message } from './model'
 
@@ -15,8 +16,11 @@ const readSequence = reviewRange.extend({
 const imageLimit = 8
 const assetQuery = z.object({ query: z.string().trim().min(1).max(200) })
 const analyzeInput = commands.split_clip.pick({ id: true })
+const assetAnalysis = z.object({ assetId: z.string().uuid(), from: z.number().min(0), to: z.number().min(0) })
 
 const descriptions = {
+  insert_clip: '将素材库中的视频或图片素材加入视频主轨末尾。assetId 可通过 search_assets 获取。',
+  add_asset_sound: '将素材库中的音频放到独立音轨。assetId 为音频素材标识，start 为成片秒数，volume 为 0 到 1。',
   split_clip: '按成片时间分割视频片段。id 为视频片段标识。',
   split_clip_at_scenes: '按多个成片时间批量分割同一个视频片段。可使用 analyze_clip 返回的 cuts。',
   edit_clip: '编辑视频片段。from/to 是原素材秒数。speed 调整速度，volume 调整音量。brightness/contrast/saturation 默认 1，saturation 为 0 时是黑白。startZoom/endZoom 为镜头推拉起止倍率，默认 1。放大后 startPanX/startPanY 与 endPanX/endPanY 控制起止裁切位置，0 是左上，1 是右下，默认居中 0.5。只传需要修改的字段。',
@@ -63,6 +67,8 @@ export async function runAgent(options: {
     defineTool('read_transcript', '按成片时间获取台词，可传 contains 筛选字面匹配。', readTranscript),
     defineTool('search_assets', '按文件名、台词、场记、人物或节目搜索工程素材，返回匹配字幕的原素材时间。', assetQuery),
     defineTool('review_layout', '检查指定成片时间范围的花字贴边、包装遮挡和字幕时段重叠、截断。版面结果基于几何估算。', reviewRange),
+    defineTool('review_faces', '读取工程中已完成的人脸分析，检查包装和字幕是否挡脸，返回成片时间。', reviewRange),
+    defineTool('read_asset_analysis', '读取素材已完成的人脸及说话人分析。from/to 为原素材秒数，人物及说话人编号仅在该素材内有效。', assetAnalysis),
     ...Object.entries(descriptions).map(([name, description]) => defineTool(name, description, commands[name as AgentEdit])),
   ]
   if (options.analyze) tools.push(defineTool('analyze_clip', '本地检测片段内的镜头切换、黑场和静止画面，结果为成片秒数。', analyzeInput))
@@ -120,6 +126,24 @@ export async function runAgent(options: {
           if (to <= from) throw new Error('结束时间应晚于起点')
           const issues = reviewProject(project, from, Math.min(to, projectDuration(project)))
           content = { issues: issues.slice(0, 100), truncated: issues.length > 100 }
+        } else if (name === 'review_faces') {
+          const { from, to } = reviewRange.parse(input)
+          if (to <= from) throw new Error('结束时间应晚于起点')
+          const result = reviewFaceObstructions(project)
+          const issues = result.issues.filter((issue) => issue.time >= from && issue.time < to)
+          content = { message: result.message, issues: issues.slice(0, 100), truncated: issues.length > 100 }
+        } else if (name === 'read_asset_analysis') {
+          const { assetId, from, to } = assetAnalysis.parse(input)
+          if (to <= from) throw new Error('结束时间应晚于起点')
+          const asset = project.assets.find((item) => item.id === assetId)
+          if (!asset) throw new Error('找不到素材')
+          const faces = asset.faces?.boxes.filter((box) => box.time >= from && box.time < to)
+          const speakers = asset.speakers?.filter((segment) => segment.start < to && segment.end > from)
+          content = {
+            assetId, interval: asset.faces?.interval, faces: faces?.slice(0, 200), speakers: speakers?.slice(0, 200),
+            truncated: (faces?.length ?? 0) > 200 || (speakers?.length ?? 0) > 200,
+            available: { faces: Boolean(asset.faces), speakers: Boolean(asset.speakers) },
+          }
         } else if (name === 'analyze_clip' && options.analyze) {
           const { id } = analyzeInput.parse(input)
           options.progress('正在本地分析镜头与画面…')

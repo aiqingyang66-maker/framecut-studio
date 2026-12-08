@@ -23,6 +23,7 @@ import { Timeline } from './Timeline'
 import { timecode } from './format'
 import { reviewProject, type ReviewIssue } from '../shared/review'
 import { parseProofreadingReference, reviewApprovedNames } from '../shared/proofreading'
+import { reviewFaceObstructions } from '../shared/face-review'
 import { searchAssets } from '../shared/search'
 import { derivativeLabel, type MediaDerivative } from '../shared/media-edit'
 import './style.css'
@@ -56,6 +57,7 @@ function App() {
   const [time, setTime] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [drawing, setDrawing] = useState(false)
+  const [showFaces, setShowFaces] = useState(false)
   const [busy, setBusy] = useState<Busy | null>(null)
   const active = useRef<Busy | null>(null)
   const [jobStatus, setJobStatus] = useState('')
@@ -244,9 +246,13 @@ function App() {
     void run('file', '正在重新链接素材…', async () => {
       const asset = await api.relink(selectedAsset)
       if (!asset) return
-      const replace = (item: Project) => ({ ...item, assets: item.assets.map((old) => old.id === asset.id
-        ? { ...old, path: asset.path, hasAudio: asset.hasAudio }
-        : old) })
+      const replace = (item: Project) => ({
+        ...item,
+        assets: item.assets.map((old) => old.id === asset.id
+          ? { ...old, name: asset.name, path: asset.path, hasAudio: asset.hasAudio, faces: undefined, speakers: undefined }
+          : old),
+        effects: item.effects.map((effect) => effect.faceTrack?.assetId === asset.id ? { ...effect, faceTrack: undefined } : effect),
+      })
       setHistory((old) => ({ present: replace(old.present), past: old.past.map(replace), future: old.future.map(replace) }))
       setProxies((old) => ({ ...old, [asset.id]: 0 }))
       setNotice({ text: '素材已重新链接' })
@@ -262,19 +268,56 @@ function App() {
     void run(transcribe ? 'transcribe' : 'file', transcribe ? '本地语音转录中…' : '正在读入字幕…', async () => {
       const lines = await (transcribe ? api.transcribe(asset.id) : api.importSubtitles())
       if (!lines) return
-      const valid = lines.filter((line) => line.start < asset.duration).map((line) => ({ ...line, end: Math.min(line.end, asset.duration) }))
+      const valid = lines.filter((line) => line.start < asset.duration).map((line) => ({
+        ...line,
+        end: Math.min(line.end, asset.duration),
+        ...(line.words ? { words: line.words.filter((word) => word.start < asset.duration)
+          .map((word) => ({ ...word, end: Math.min(word.end, asset.duration) })) } : {}),
+      }))
       if (!valid.length) throw new Error('字幕时间超出所选素材范围')
       commit(readProject({
         ...project,
         assets: project.assets.map((item) => item.id === asset.id ? { ...item, transcript: valid } : item),
         captions: project.captions || !project.locked.includes('captions'),
       }))
-      setNotice({ text: `已载入 ${valid.length} 段台词` })
+      const words = valid.reduce((sum, line) => sum + (line.words?.length ?? 0), 0)
+      setNotice({ text: `已载入 ${valid.length} 段台词${words ? `，${words} 个词级时间戳` : ''}` })
     })
   }
   const split = () => {
     const target = clip ?? clipAt(project, time)
     if (target) command('split_clip', { id: target.id, time })
+  }
+  const scanFaces = () => {
+    if (!selectedAsset) return
+    void run('inspect', '正在本地识别素材中的人脸…', async () => {
+      const faces = await api.scanFaces(selectedAsset)
+      commit({ ...project, assets: project.assets.map((asset) => asset.id === selectedAsset.id ? { ...asset, faces } : asset) })
+      setShowFaces(true)
+      const count = new Set(faces.boxes.map(({ person }) => person)).size
+      setNotice({ text: count ? `标记了 ${count} 组人脸，每 ${faces.interval} 秒采样` : '采样画面中未发现人脸' })
+    })
+  }
+  const scanSpeakers = () => {
+    if (!selectedAsset?.hasAudio) return
+    void run('inspect', '正在本地分析说话人…', async () => {
+      const speakers = await api.scanSpeakers(selectedAsset.id)
+      commit({ ...project, assets: project.assets.map((asset) => asset.id === selectedAsset.id ? { ...asset, speakers } : asset) })
+      const count = new Set(speakers.map(({ speaker }) => speaker)).size
+      setNotice({ text: count ? `已标记 ${count} 组说话人的 ${speakers.length} 段语音` : '未找到足够长的语音段' })
+    })
+  }
+  const trackFace = (effectId: string, clear = false) => {
+    if (active.current || project.locked.includes('effects')) return
+    if (clear) {
+      commit({ ...project, effects: project.effects.map((effect) => effect.id === effectId ? { ...effect, faceTrack: undefined } : effect) })
+      return
+    }
+    void run('inspect', '正在本地跟踪人脸…', async () => {
+      const faceTrack = await api.trackOverlay(project, effectId)
+      commit({ ...project, effects: project.effects.map((effect) => effect.id === effectId ? { ...effect, faceTrack } : effect) })
+      setNotice({ text: `已添加人脸跟踪（${faceTrack.points.length} 个采样点）` })
+    })
   }
   const analyze = () => {
     if (!clip) return
@@ -308,6 +351,8 @@ function App() {
         setReview({ issues: reviewProject(project), message: layoutHelp })
       } else if (mode === 'local-subtitles') {
         setReview(reviewApprovedNames({ ...project, proofreadingReference: reference }))
+      } else if (mode === 'local-faces') {
+        setReview(reviewFaceObstructions(project))
       } else {
         const snapshot = mode === 'model-subtitles' ? readProject({ ...project, proofreadingReference: reference }) : project
         setReview((current) => current && { ...current, error: undefined })
@@ -490,18 +535,22 @@ function App() {
           {selectedAsset && <div className="asset-tools">
             <button className="btn" title="导入该素材的 SRT 或 VTT" disabled={Boolean(busy)} onClick={() => subtitles(false)}><Captions size={14}/> 字幕</button>
             <button className="btn" title="本地转录该素材" disabled={Boolean(busy) || !selectedAsset.hasAudio} onClick={() => subtitles(true)}><Mic size={14}/> 转录</button>
-            <button className="icon-btn" title="重新链接原素材" disabled={Boolean(busy)} onClick={relink}><Link size={15}/></button>
+            <button className="btn" disabled={Boolean(busy) || selectedAsset.kind === 'audio'} onClick={scanFaces}>识别人脸</button>
+            <button className="btn" disabled={Boolean(busy) || !selectedAsset.hasAudio} onClick={scanSpeakers}>区分说话人</button>
+            <button className="icon-btn" title="重新链接原视频" disabled={Boolean(busy)} onClick={relink}><Link size={15}/></button>
           </div>}
         </section>
-        <Inspector project={project} selection={selection} busy={Boolean(busy)} command={command}
+        <Inspector project={project} selection={selection} busy={Boolean(busy)} command={command} trackFace={trackFace}
           beatCuts={beatCuts} separateStems={separateStems} openRepairFrame={openRepairFrame} processClip={processClip}
           aspect={(aspect) => { if (!active.current) commit({ ...project, aspect }) }}/>
       </aside>
 
       <div className="center">
         <Preview project={project} time={time} playing={playing} seek={seek} setPlaying={setPlaying} knownProxies={proxies} proxy={proxy}
-          onDraw={drawing && canDraw ? placeDrawing : undefined}/>
+          showFaces={showFaces} onDraw={drawing && canDraw ? placeDrawing : undefined}/>
         <div className="stage-tools">
+          {project.assets.some((asset) => asset.faces?.boxes.length) && <button className="btn" aria-pressed={showFaces}
+            onClick={() => setShowFaces(!showFaces)}>人脸框</button>}
           <button className="btn" disabled={Boolean(busy) || !duration} onClick={placeEffect}><Sparkles size={14}/> 花字</button>
           <button className="btn" disabled={!canDraw} onClick={placeAnimation}>代码动画</button>
           <button className="btn" disabled={!canDraw} aria-pressed={drawing && canDraw} title="在预览上拖动画线"

@@ -5,6 +5,7 @@ import type { ReviewResult } from './review'
 import type { OnlineResult, OnlineSearch } from './online'
 import type { ClapQuery, ClapRank, ClapStatus } from './clap'
 import type { ConfiguredMediaModels, MediaDerivative, MediaModelField } from './media-edit'
+import type { FaceScan, FaceTrack, SpeakerSegment } from './perception'
 
 export const settingsSchema = z.object({
   modelProvider: z.enum(['openai', 'claude-code']).default('openai'),
@@ -13,18 +14,24 @@ export const settingsSchema = z.object({
   claudeModel: z.string().trim().max(200).regex(/^(?:[a-zA-Z0-9][a-zA-Z0-9_.:/-]*)?$/, 'Claude 模型名格式不正确').default(''),
   allowFrames: z.boolean(),
   allowVideo: z.boolean().default(false),
-  transcriptionProvider: z.enum(['auto', 'sensevoice', 'whisper-cpp']).default('auto'),
+  transcriptionProvider: z.enum(['auto', 'sensevoice', 'whisper-cpp', 'faster-whisper']).default('auto'),
   whisperExe: z.string().trim().max(2048),
   whisperModel: z.string().trim().max(2048),
   u2netPython: z.string().trim().max(2048).optional(),
   u2netModel: z.string().trim().max(2048).optional(),
+  superresPython: z.string().trim().max(2048).optional(),
+  superresModel: z.string().trim().max(2048).optional(),
   spleeterExe: z.string().trim().max(2048).optional(),
   spleeterModelDir: z.string().trim().max(2048).optional(),
+  localPython: z.string().trim().max(2048).default(''),
+  perceptionModels: z.string().trim().max(2048).default(''),
+  fasterWhisperModel: z.string().trim().max(2048).default(''),
 })
 export type Settings = z.infer<typeof settingsSchema>
 export const defaultSettings: Settings = {
   modelProvider: 'openai', apiBase: '', model: '', claudeModel: '',
   allowFrames: false, allowVideo: false, transcriptionProvider: 'auto', whisperExe: '', whisperModel: '',
+  localPython: '', perceptionModels: '', fasterWhisperModel: '',
 }
 export const isModelConfigured = (settings: Settings) =>
   settings.modelProvider === 'claude-code' || Boolean(settings.apiBase && settings.model)
@@ -41,6 +48,7 @@ export const selectionSchema = z.object({
   id: z.string().uuid(),
 })
 export type Selection = z.infer<typeof selectionSchema>
+export type DefaultPerception = { faceModels: boolean; speakerModel: boolean }
 export const aiContextSchema = z.object({
   prompt: z.string().trim().min(1).max(8000),
   time: z.number().min(0).max(86400),
@@ -78,6 +86,9 @@ export type Bridge = {
   proxy: (id: string) => Promise<void>
   importSubtitles: () => Promise<Transcript[] | null>
   transcribe: (id: string) => Promise<Transcript[]>
+  scanFaces: (asset: Asset) => Promise<FaceScan>
+  scanSpeakers: (id: string) => Promise<SpeakerSegment[]>
+  trackOverlay: (project: Project, effectId: string) => Promise<FaceTrack>
   analyzeClip: (project: Project, clipId: string) => Promise<ClipAnalysis>
   runQualityReview: (project: Project, kind: QualityReviewKind) => Promise<ReviewResult | null>
   analyzeBeats: (project: Project, clipId: string) => Promise<number[]>
@@ -89,11 +100,13 @@ export type Bridge = {
   save: (project: Project, saveAs: boolean) => Promise<string | null>
   reset: () => Promise<void>
   exportMovie: (project: Project) => Promise<string | null>
-  settings: () => Promise<Settings & { hasKey: boolean; hasSenseVoice: boolean; mediaModels: ConfiguredMediaModels }>
+  settings: () => Promise<Settings & { hasKey: boolean; hasSenseVoice: boolean; mediaModels: ConfiguredMediaModels; defaultPerception: DefaultPerception }>
   saveSettings: (settings: Settings, key: string, clear: boolean) => Promise<void>
   testModel: (settings: Settings, key: string, clear: boolean) => Promise<void>
   pickWhisper: (kind: 'exe' | 'model') => Promise<string | null>
   pickMediaModel: (field: MediaModelField) => Promise<string | null>
+  pickPerception: (kind: 'python' | 'models' | 'faster-whisper') => Promise<string | null>
+  testPerception: (settings: Settings, kind: 'faces' | 'speakers' | 'faster-whisper') => Promise<void>
   chat: (project: Project, context: AiContext) => Promise<{ project: Project; reply: string; edits: number }>
   cancel: (kind: 'ai' | 'export' | 'transcribe' | 'inspect' | 'model-test' | 'clap') => Promise<void>
   onEvent: (listener: (event: UiEvent) => void) => () => void

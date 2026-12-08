@@ -12,15 +12,15 @@ npm.cmd run build
 npm.cmd start
 ```
 
-如需构建 Windows x64 便携版，运行 `npm.cmd run package:win`，输出在 `release`。构建时会下载和校验 SenseVoiceSmall 与 Silero VAD 模型，将权重、出处与许可证随程序打包。便携版通过 PATH 使用 FFmpeg。
+如需构建 Windows x64 便携版，运行 `npm.cmd run package:win`，输出在 `release`。构建时会下载和校验 SenseVoiceSmall、Silero VAD、YuNet、SFace 与 CAMPPlus，将权重、出处与许可证随程序打包。便携版通过 PATH 使用 FFmpeg。
 
-从源码运行时，先执行 `npm.cmd run models:download` 获取同一套模型。首次下载约 240 MB，之后转录可离线运行。
+从源码运行时，先执行 `npm.cmd run models:download` 获取转录模型，再执行 `node scripts/download-perception.mjs` 获取人脸与声纹模型。总计约 400 MB，之后可离线运行。
 
 ## 使用
 
 打开「设置 → AI 能力」可以查看各项能力的接入状态，并配置主模型、图片输入和本地转录。
 在素材库搜索素材名、台词、场记、人物或节目。「档案与人物」随工程保存素材备注、源时间场记、人物资料和节目清单。在预览下方点击「质量检查」，可定位包装贴边、图层遮挡、字幕重叠和字幕截断。剪辑助手也可以读取这些检查结果。
-「卡点核对」使用从成片起点对齐的参考音频，分析前五分钟的强起音与剪口、包装和音效的偏差。字幕校对可在工程中保存「误写 → 正写」，也可把文字与参考写法发给已配置的主模型。挡脸检查可读取[带时间的人脸框 JSON](docs/face-obstruction-adapter.md)。结果可点击定位，符合条件的卡点和文字建议可逐条应用并撤销。
+「卡点核对」使用从成片起点对齐的参考音频，分析前五分钟的强起音与剪口、包装和音效的偏差。字幕校对可在工程中保存「误写 → 正写」，也可把文字与参考写法发给已配置的主模型。挡脸检查直接读取素材库中已完成的人脸分析，也可导入[带时间的人脸框 JSON](docs/face-obstruction-adapter.md)。结果可点击定位，符合条件的卡点和文字建议可逐条应用并撤销。
 选中时间线上的视频后点击「镜头检测」，可检测镜头突变、黑场和静止画面，并按检测到的镜头边界切分。
 添加花字后可在属性中改为贴纸或人名条。点「自由画」后在预览上拖动，松开会将笔迹保存成可编辑、可导出的包装图层。
 选中视频片段后，可在属性面板中调节亮度、对比度、饱和度和镜头运动。放大画面后可设置横向和纵向平移，50% 为居中。花字的字体选项包含随包的六款中文字体，预览与导出使用同一字体。
@@ -46,7 +46,9 @@ npm.cmd start
 
 ### 本地素材模型
 
-在「设置 → 本地素材模型」选择下列本机文件并保存。两项功能均使用 CPU，模型、图片和音频保存在本机。Windows 便携版不附带这些可选模型、Python 环境或分轨程序。
+在「设置 → 本地素材模型」选择下列本机文件并保存。这些功能使用 CPU，模型、图片和音频保存在本机。可选模型、Python 环境和分轨程序需单独安装。
+
+- **FSRCNN 2× 超分辨率**。创建 Python 环境并安装 `opencv-contrib-python-headless==4.11.0.86 numpy==2.2.6`，在设置选择该环境的 `python.exe` 与 [FSRCNN_x2.pb](https://github.com/Saafke/FSRCNN_Tensorflow/blob/master/models/FSRCNN_x2.pb)。模型 SHA-256 为 `366b33f0084c7b3f2bf6724f0a2c77bca94fcec9d7b6d72389d330073b380d5c`。在片段属性展开「素材处理」，点击「FSRCNN 2× AI 超分辨率」，输出新 MP4 素材。CPU 模型逐帧处理最高 1080p 源画面，放大两倍并保留源区间和音轨，输出为 30 FPS。另有 Lanczos 放大和 60 FPS 运动补偿。模型来源及 Apache-2.0 许可见 [FSRCNN TensorFlow](https://github.com/Saafke/FSRCNN_Tensorflow)。
 
 - **U²-Net 静态图片抠像**。在 Windows x64 安装 Python 3.13 和 [Microsoft Visual C++ x64 可再发行组件](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)。创建独立的 Python 环境并安装 CPU 运行依赖。
 
@@ -73,6 +75,51 @@ npm.cmd run build
 - 支持导入的在线素材会存放在应用数据的 `online-assets` 目录。素材档案保留原作者、许可、来源链接与转码说明。请按素材原许可署名。图片导入为 5 秒画面，音频通过素材库的加号放到当前播放头的音轨，输出长度由视频主轨决定。
 - 「素材库 → 音乐相似度」会显示本机的运行库安装命令。安装 Node.js 22.12 或更新版本并在 PowerShell 运行该命令，随后点击「下载并测试模型」。首次下载约 162 MB。模型通过音频和文字推理测试后，可完全离线比较最多 12 个候选素材的前 10 秒，支持文字描述及参考音频两种模式。下载目录包含许可证与出处。[LAION CLAP HTSAT Unfused（Apache-2.0）](https://huggingface.co/laion/clap-htsat-unfused) · [Xenova 量化 ONNX 转换](https://huggingface.co/Xenova/clap-htsat-unfused/tree/c28f2883575e590e04d3146ff0713c2448d691ba)
 
+## 本地人脸、说话人和词级时间戳
+
+便携版以随包的 CPU SenseVoiceSmall 为默认转录引擎。人脸、说话人和 CUDA 分析都在本机运行。
+
+### 人脸和说话人
+
+人脸分析使用 Python 3.12 或 3.13 的 x64 环境。
+
+```powershell
+python -m venv .models\perception-env
+.models\perception-env\Scripts\python.exe -m pip install opencv-python-headless==4.11.0.86 numpy==2.2.6
+node scripts/download-perception.mjs
+```
+
+下载器校验 YuNet、SFace、CAMPPlus 权重的 SHA-256，并将上游许可证及来源保存到 `.models/Perception`。使用便携版可直接用随包权重，省略下载步骤。「设置 → 本地感知」中，选择本机虚拟环境的 `Scripts\python.exe`，使用默认模型文件夹或选择包含自定义权重的文件夹，执行相应的模型测试后保存。区分说话人使用随包的 Silero VAD 和 sherpa-onnx，无需安装 Python。
+
+- 在素材库点击「识别人脸」，预览可显示人脸框和素材内编号。分析从每秒一帧开始，长素材降低采样频率。结果随工程保存，SFace 嵌入只在分析期间留在内存中。
+- 在包装起点，把包装放到目标附近，然后从包装属性选择「跟踪人脸」。YuNet 与 SFace 识别同一目标，模板匹配用于短时补跟踪。跟踪只覆盖起点所在片段的可见范围（最多 300 秒源视频）。位置偏移可与原有属性一起编辑，会出现在预览和导出中。换成另一种画幅后需重新跟踪。
+- 在有音轨的素材上点击「区分说话人」，预览会显示当前说话人的素材内编号。它按语音区域提取 CAMPPlus 特征，连续讲话中的快速换人、重叠人声和较短的语音可能无法区分。
+
+### CUDA 转录
+
+在有 NVIDIA CUDA 显卡的 Windows 电脑上安装兼容的驱动、CUDA 12 和 cuDNN 9，并让库可在 PATH 中找到。把 faster-whisper 安装进上述 Python 虚拟环境：
+
+```powershell
+.models\perception-env\Scripts\python.exe -m pip install faster-whisper==1.2.1 ctranslate2==4.6.0 setuptools==80.9.0
+```
+
+从 Systran 的 CTranslate2 模型下载 `medium` 或 `large-v3` 的完整权重目录，至少包含 `config.json`、`model.bin` 和 `tokenizer.json`。在「设置 → 本地转录」选择 faster-whisper、本机 Python 和下载的模型文件夹。点「测试 CUDA 推理」，通过后保存。该引擎的词级时间戳随台词保存在工程中，打开自动字幕时可在预览栏查看当前词。
+
+[medium](https://huggingface.co/Systran/faster-whisper-medium) · [large-v3](https://huggingface.co/Systran/faster-whisper-large-v3) · [faster-whisper 的 CUDA 依赖说明](https://github.com/SYSTRAN/faster-whisper#gpu)
+
+### 验证本地推理
+
+```powershell
+node scripts/prepare-perception-fixtures.mjs
+$env:FRAMECUT_TEST_PYTHON = ".models/perception-env/Scripts/python.exe"
+npm.cmd test
+npm.cmd run build
+.\node_modules\.bin\electron.cmd tests/perception-electron.cjs
+```
+
+测试素材按需获取到 `.models/fixtures`。人脸素材来自 NASA 和美国海军的公开肖像，语音来自 sherpa-onnx 发布的说话人测试样本。
+验证解包后的 Windows 构建时，在运行 Electron 测试前将 `FRAMECUT_TEST_RESOURCES` 设置为构建输出的 `resources` 目录。
+
 ## 主模型连接
 
 - **OpenAI 兼容 API**。填写支持函数调用的 Chat Completions API 基址（通常以 `/v1` 结尾）、模型名及供应商要求的 API Key。远端地址使用 HTTPS，本机服务也可用 HTTP。图片输入需要模型支持，并在设置开启截图。
@@ -86,6 +133,6 @@ npm.cmd run build
 
 通过「设置 → 生成接入」启用并配置服务，在「素材库 → AI 生成」查询支持的操作和提交任务。生成服务默认关闭，需要部署或接入实现 [FrameCut Generation API v1](docs/generation-api.md) 的服务。支持接入视频、图像生成与编辑、语音合成与克隆、音乐、音效、数字人与口型同步和 3D。视频和图片可加入主轨，生成的配音、音乐和音效可加入音轨。生成窗口可保存原始媒体，包括 GLB。
 
-当前版本提供顺序视频主轨和独立文字、动效、音效轨。连续人物跟踪和剪映草稿留待后续实现。
+当前版本提供顺序视频主轨和独立文字、动效、音效轨。包装支持片段内人脸跟踪。
 
 界面图形、提示音和字体来自 Edigent 2.0.7 开发参考包，版权和许可文件位于 `public/edigent`。界面提示音对应 Freesound 的 #824189、#528561、#760369 和 #571513。
