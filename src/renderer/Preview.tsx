@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Clapperboard, Maximize, Pause, Play, SkipBack, SkipForward, Video } from 'lucide-react'
-import { canvasSize, clipAt, clamp, cueLength, fps, projectDuration, timelineTranscript, type DrawPoint, type Project } from '../shared/project'
+import { canvasSize, clipAt, clipZoom, clamp, cueLength, fps, projectDuration, timelineTranscript, type DrawPoint, type Project } from '../shared/project'
 import { overlaySvg } from '../shared/overlay'
 import { timecode } from './format'
 import { DrawingSurface } from './DrawingSurface'
@@ -66,12 +66,17 @@ export function Preview(props: {
   useEffect(() => () => { for (const element of players.current.values()) element.pause() }, [])
 
   const { width, height } = canvasSize(project)
+  const zoom = current ? clipZoom(current, Math.round((frameTime - current.start) * fps) / current.frames) : 1
+  const grade = current
+    ? `saturate(${current.saturation ?? 1}) contrast(${current.contrast ?? 1}) brightness(${current.brightness ?? 1})`
+    : undefined
   return <section className="viewer" aria-label="视频预览">
     <header className="panel-bar"><span><Video size={15}/> 成片预览</span><span className="monitor-format">{project.aspect} · {fps} FPS</span></header>
     <div className="preview-area">
       <div className={`screen ${width < height ? 'portrait' : ''}`} ref={screen} style={{ '--ratio': width / height } as React.CSSProperties}>
-        {src && <video src={src} key={src} ref={video} playsInline preload="auto"
-          onLoadedMetadata={ensureFrame} onCanPlay={ensureFrame} onError={() => setFailed(src)}/>}
+        {src && <div className="preview-video-mask"><video src={src} key={src} ref={video} playsInline preload="auto"
+          style={{ filter: grade, transform: zoom === 1 ? undefined : `scale(${zoom})` }}
+          onLoadedMetadata={ensureFrame} onCanPlay={ensureFrame} onError={() => setFailed(src)}/></div>}
         {current && <div className="preview-overlay" aria-hidden="true" dangerouslySetInnerHTML={{ __html: overlaySvg(project, captions, frameTime) }}/>}
         {!current && <div className="empty-screen"><div className="empty-icon"><Clapperboard size={30} strokeWidth={1.5}/></div>
           <strong>从一段视频开始</strong><span>导入素材并加入时间线</span></div>}

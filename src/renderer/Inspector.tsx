@@ -49,6 +49,22 @@ export function Inspector(props: {
         <button className="btn" onClick={() => command('move_clip', { id: clip.id, direction: 'earlier' })}><ArrowUp size={13}/>前移</button>
         <button className="btn" onClick={() => command('move_clip', { id: clip.id, direction: 'later' })}><ArrowDown size={13}/>后移</button>
       </div>
+      <details className="property-details">
+        <summary>调色</summary>
+        <NumberField label="亮度" value={clip.brightness ?? 1} min={0.5} max={1.5} step={0.05}
+          update={(brightness) => command('edit_clip', { id: clip.id, brightness })}/>
+        <NumberField label="对比度" value={clip.contrast ?? 1} min={0.5} max={1.5} step={0.05}
+          update={(contrast) => command('edit_clip', { id: clip.id, contrast })}/>
+        <NumberField label="饱和度" value={clip.saturation ?? 1} max={2} step={0.05}
+          update={(saturation) => command('edit_clip', { id: clip.id, saturation })}/>
+      </details>
+      <details className="property-details">
+        <summary>镜头推拉</summary>
+        <NumberField label="起点缩放" value={clip.startZoom ?? 1} min={1} max={3} step={0.05}
+          update={(startZoom) => command('edit_clip', { id: clip.id, startZoom })}/>
+        <NumberField label="终点缩放" value={clip.endZoom ?? 1} min={1} max={3} step={0.05}
+          update={(endZoom) => command('edit_clip', { id: clip.id, endZoom })}/>
+      </details>
     </fieldset>}
     {effect && <fieldset disabled={props.busy || project.locked.includes('effects')} className="properties" key={effect.id}>
       {effect.shape !== 'drawing' && effect.shape !== 'sticker' && <label className="property-row"><span>{effect.shape === 'lower-third' ? '人名' : '花字'}</span><input key={effect.text} defaultValue={effect.text} maxLength={100}

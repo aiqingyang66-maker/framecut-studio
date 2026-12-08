@@ -6,7 +6,7 @@ import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
 import { Resvg } from '@resvg/resvg-js'
 import { overlaySvg } from '../shared/overlay'
-import { canvasSize, clipLayout, cueLength, fps, frame, projectDuration, timelineTranscript, type Asset, type Project } from '../shared/project'
+import { canvasSize, clipLayout, clipZoom, cueLength, fps, frame, projectDuration, timelineTranscript, type Asset, type Project } from '../shared/project'
 import type { ClipAnalysis } from '../shared/bridge'
 
 const runFile = promisify(execFile)
@@ -132,6 +132,30 @@ export async function makeSounds(directory: string) {
   }
 }
 
+function colorFilters(clip: Project['clips'][number]) {
+  const { brightness = 1, contrast = 1, saturation = 1 } = clip
+  if (brightness === 1 && contrast === 1 && saturation === 1) return []
+  const filters = ['format=gbrp']
+  if (saturation !== 1) {
+    // Match the luma coefficients of the CSS saturate() filter.
+    const matrix = ['r', 'g', 'b'].flatMap((out, row) => (
+      [0.213, 0.715, 0.072].map((luma, col) => {
+        const coefficient = luma * (1 - saturation) + (row === col ? saturation : 0)
+        return `${out}${'rgb'[col]}=${coefficient.toFixed(6)}`
+      })
+    ))
+    filters.push(`colorchannelmixer=${matrix.join(':')}`)
+  }
+  if (contrast !== 1) {
+    const contrastValue = `clip((val-maxval/2)*${contrast}+maxval/2,0,maxval)`
+    filters.push(`lutrgb=${['r', 'g', 'b'].map((channel) => `${channel}='${contrastValue}'`).join(':')}`)
+  }
+  if (brightness !== 1) {
+    filters.push(`lutrgb=${['r', 'g', 'b'].map((channel) => `${channel}=val*${brightness}`).join(':')}`)
+  }
+  return filters
+}
+
 export async function exportMovie(
   project: Project, output: string, soundsDirectory: string, signal: AbortSignal, progress: (fraction: number) => void,
 ) {
@@ -157,9 +181,21 @@ export async function exportMovie(
       const input = index + firstClip
       const clipTime = clip.frames / fps
       args.push('-ss', clip.from.toFixed(6), '-t', (clip.to - clip.from).toFixed(6), '-protocol_whitelist', 'file', '-i', asset.path)
-      filters.push(
-        `[${input}:v:0]setpts=(PTS-STARTPTS)/${clip.speed},fps=${fps},scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,tpad=stop_mode=clone:stop_duration=1,trim=end_frame=${clip.frames},format=yuv420p[v${index}]`,
-      )
+      const video = [
+        `setpts=(PTS-STARTPTS)/${clip.speed}`, `fps=${fps}`,
+        `scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1`,
+        ...colorFilters(clip), `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`,
+        'tpad=stop_mode=clone:stop_duration=1', `trim=end_frame=${clip.frames}`,
+      ]
+      const startZoom = clipZoom(clip, 0)
+      const endZoom = clipZoom(clip, 1)
+      if (startZoom !== 1 || endZoom !== 1) {
+        // Scale up before zoompan's integer crop for smoother motion.
+        video.push('scale=iw*2:ih*2:flags=bicubic',
+          `zoompan=z='${startZoom}+(${endZoom - startZoom})*on/${clip.frames}':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2':d=1:s=${width}x${height}:fps=${fps}`)
+      }
+      video.push('setsar=1', 'format=yuv420p')
+      filters.push(`[${input}:v:0]${video.join(',')}[v${index}]`)
       filters.push(asset.hasAudio
         ? `[${input}:a:0]asetpts=PTS-STARTPTS,atempo=${clip.speed},aresample=48000,aformat=channel_layouts=stereo,volume=${clip.volume},apad,atrim=duration=${clipTime}[a${index}]`
         : `anullsrc=r=48000:cl=stereo,atrim=duration=${clipTime}[a${index}]`)

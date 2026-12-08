@@ -15,6 +15,11 @@ export const assetSchema = z.object({
 const clipProps = {
   from: seconds, to: seconds, speed: z.number().min(0.5).max(2),
   volume: z.number().min(0).max(1),
+  brightness: z.number().min(0.5).max(1.5).optional(),
+  contrast: z.number().min(0.5).max(1.5).optional(),
+  saturation: z.number().min(0).max(2).optional(),
+  startZoom: z.number().min(1).max(3).optional(),
+  endZoom: z.number().min(1).max(3).optional(),
 }
 export const clipSchema = z.object({ id, assetId: id, ...clipProps })
   .refine(({ from, to, speed }) => to - from >= speed / fps - 1e-8)
@@ -130,6 +135,23 @@ const editableTrack: Record<CommandName, Track> = {
   add_sound: 'sound', edit_sound: 'sound', delete_sound: 'sound', set_captions: 'captions',
 }
 
+type Clip = z.infer<typeof clipSchema>
+
+export function clipZoom(clip: Pick<Clip, 'startZoom' | 'endZoom'>, fraction: number) {
+  const start = clip.startZoom ?? 1
+  return start + ((clip.endZoom ?? 1) - start) * clamp(fraction, 0, 1)
+}
+
+function sliceClip(clip: Clip, from: number, to: number): Clip {
+  if (clip.startZoom === undefined && clip.endZoom === undefined) return { ...clip, from, to }
+  const span = clip.to - clip.from
+  return {
+    ...clip, from, to,
+    startZoom: clipZoom(clip, (from - clip.from) / span),
+    endZoom: clipZoom(clip, (to - clip.from) / span),
+  }
+}
+
 function indexOf(items: { id: string }[], id: string) {
   const index = items.findIndex((item) => item.id === id)
   if (index < 0) throw new Error('找不到选中元素，请重新选择')
@@ -181,7 +203,7 @@ function trimDialogueGaps(project: Project, input: z.output<typeof commands.trim
   const starts = [original.from, ...cuts.map((cut) => sourceTime(cut.to))]
   const ends = [...cuts.map((cut) => sourceTime(cut.from)), original.to]
   const segments = starts.map((from, position) => ({
-    ...original, from, to: ends[position], id: position === 0 ? original.id : crypto.randomUUID(),
+    ...sliceClip(original, from, ends[position]), id: position === 0 ? original.id : crypto.randomUUID(),
   }))
   project.clips = [...project.clips.slice(0, index), ...segments, ...project.clips.slice(index + 1)]
 
@@ -222,7 +244,7 @@ export function applyCommand(project: Project, name: CommandName, input: unknown
         const from = boundaries[part - 1]
         const to = boundaries[part]
         if (to - from < clip.speed / fps - 1e-8) throw new Error('切点必须位于片段内部，且至少相隔一帧')
-        segments.push({ ...next.clips[index], id: part === 1 ? id : crypto.randomUUID(), from, to })
+        segments.push({ ...sliceClip(next.clips[index], from, to), id: part === 1 ? id : crypto.randomUUID() })
       }
       next.clips.splice(index, 1, ...segments)
       break
@@ -230,7 +252,10 @@ export function applyCommand(project: Project, name: CommandName, input: unknown
     case 'edit_clip': {
       const data = commands.edit_clip.parse(input)
       const index = indexOf(next.clips, data.id)
-      next.clips[index] = { ...next.clips[index], ...data }
+      const clip = next.clips[index]
+      const resized = data.from === undefined && data.to === undefined
+        ? clip : sliceClip(clip, data.from ?? clip.from, data.to ?? clip.to)
+      next.clips[index] = { ...resized, ...data }
       break
     }
     case 'delete_clip': {
