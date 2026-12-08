@@ -66,7 +66,7 @@ button.primary:not(:disabled):hover { background: #c1afff; color: #120a2a; borde
 .property-range { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 11px; }
 .property-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 6px; align-items: center; color: #bdb9cb; }
 .property-row span { display: flex; align-items: center; gap: 5px; min-width: 0; }
-.property-row input:not([type="checkbox"]), .property-row select, .settings-modal input:not([type="checkbox"]) {
+.property-row input:not([type="checkbox"]), .property-row select, .settings-modal input:not([type="checkbox"]), .settings-modal select {
   background: #111117; color: #eeebf9; width: 100%; min-width: 0; border: 1px solid #363442; border-radius: 5px;
   padding: 5px 7px; height: 30px;
 }
@@ -74,12 +74,13 @@ button.primary:not(:disabled):hover { background: #c1afff; color: #120a2a; borde
 .switch-input { justify-self: end; }
 .property-actions { display: flex; gap: 6px; justify-content: flex-end; }
 .property-actions .btn { height: 26px; padding-inline: 6px; }
-.center { display: grid; grid-template-rows: minmax(200px, 1fr) 39px 226px; background: #131319; }
-.viewer { display: grid; grid-template-rows: 43px minmax(0, 1fr) 49px; min-height: 0; }
+.center { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(200px, 1fr) 39px 226px; background: #131319; }
+.viewer { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 43px minmax(0, 1fr) 49px; min-height: 0; min-width: 0; }
 .viewer .panel-bar { background: #191920; }
 .monitor-format { font-size: 11px; font-variant-numeric: tabular-nums; }
 .preview-area {
-  display: grid; place-items: center; min-height: 0; min-width: 0; padding: 12px 19px;
+  display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center;
+  min-height: 0; min-width: 0; padding: 12px 19px; overflow: clip;
   container-type: size;
   background: radial-gradient(ellipse at center, #20202b 0%, #15151c 77%);
 }
@@ -212,3 +213,7 @@ button.primary:not(:disabled):hover { background: #c1afff; color: #120a2a; borde
 .review-list button { display: grid; grid-template-columns: 100px 44px 1fr; gap: 8px; align-items: baseline; text-align: left; width: 100%; padding: 10px 5px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
 .review-list button:hover { background: var(--surface); }
 .review-list time, .review-list small { color: var(--accent-bright); }
+.model-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
+.model-test, .connection-passed { display: flex; align-items: center; gap: 8px; }
+.model-test { flex-wrap: wrap; color: var(--muted); }
+.connection-passed { color: #a9e0bb; }

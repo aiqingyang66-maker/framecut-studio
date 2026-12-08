@@ -5,9 +5,11 @@ import { tmpdir } from 'node:os'
 import { basename, extname, isAbsolute, join, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { z } from 'zod'
-import { aiContextSchema, defaultSettings, settingsSchema, type Settings, type UiEvent } from '../shared/bridge'
+import { aiContextSchema, defaultSettings, settingsSchema, transcriptionProvider, type Settings, type UiEvent } from '../shared/bridge'
 import { assetSchema, clipLayout, parseSubtitles, readProject, type Asset, type Project } from '../shared/project'
-import { modelEndpoint, runAgent } from './agent'
+import { runAgent } from './agent'
+import { createModel, modelEndpoint, testModelConnection } from './model'
+import { hasSenseVoice, transcribeSenseVoice } from './sensevoice'
 import { analyzeVideoClip, checkVideoPath, exportMovie, grabFrame, inspectMedia, makeProxy, makeSounds, mediaTool } from './media'
 
 protocol.registerSchemesAsPrivileged([
@@ -22,6 +24,7 @@ let proxiesPath: string
 const assetPaths = new Map<string, string>()
 const proxyPaths = new Map<string, string>()
 const jobs = new Map<string, AbortController>()
+const localModels = () => join(app.isPackaged ? process.resourcesPath : join(app.getAppPath(), '.models'), 'SenseVoiceSmall')
 const mimeTypes: Record<string, string> = {
   '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime',
   '.webm': 'video/webm', '.mkv': 'video/x-matroska', '.wav': 'audio/wav',
@@ -70,6 +73,14 @@ const loadConfig = async () => {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { settings: defaultSettings, encryptedKey: '' }
     throw new Error('无法读取模型设置')
   }
+}
+
+const apiKeySchema = z.string().trim().max(4096)
+function getApiKey(settings: Settings, stored: Awaited<ReturnType<typeof loadConfig>>, entered = '', clear = false) {
+  if (settings.modelProvider !== 'openai') return ''
+  if (entered) return entered
+  if (clear || settings.apiBase !== stored.settings.apiBase || !stored.encryptedKey) return ''
+  return safeStorage.decryptString(Buffer.from(stored.encryptedKey, 'base64'))
 }
 
 function event(event: UiEvent) {
@@ -186,13 +197,18 @@ function registerHandlers() {
     const video = registered(id)
     await checkVideoPath(video)
     const { settings } = await loadConfig()
-    if (!settings.whisperExe || !settings.whisperModel) throw new Error('请先在设置中选择 whisper.cpp 程序和模型')
+    const senseVoice = transcriptionProvider(settings) === 'sensevoice'
+    const models = localModels()
+    if (senseVoice && !await hasSenseVoice(models)) throw new Error('未找到 SenseVoiceSmall 模型。请使用完整 Windows 便携版，或在源码目录运行 npm run models:download')
+    if (!senseVoice && (!settings.whisperExe || !settings.whisperModel)) throw new Error('请先在设置中选择 whisper.cpp 程序和模型')
     const workspace = await mkdtemp(join(tmpdir(), 'framecut-asr-'))
     try {
-      const audio = join(workspace, 'audio.wav')
+      const audio = join(workspace, senseVoice ? 'audio.pcm' : 'audio.wav')
       const target = join(workspace, 'transcript')
+      const format = senseVoice ? ['-af', 'aresample=async=1:first_pts=0', '-f', 's16le'] : []
       await mediaTool('ffmpeg', ['-v', 'error', '-nostdin', '-y', '-protocol_whitelist', 'file', '-i', video,
-        '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', audio], 20 * 60_000, signal)
+        '-map', '0:a:0', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', ...format, audio], 20 * 60_000, signal)
+      if (senseVoice) return await transcribeSenseVoice(audio, models, signal)
       await mediaTool(settings.whisperExe, ['-m', settings.whisperModel, '-f', audio, '-l', 'auto', '-osrt', '-of', target],
         90 * 60_000, signal)
       return parseSubtitles(await readFile(`${target}.srt`, 'utf8'))
@@ -260,7 +276,7 @@ function registerHandlers() {
   }))
   handle('settings', async () => {
     const config = await loadConfig()
-    return { ...config.settings, hasKey: Boolean(config.encryptedKey) }
+    return { ...config.settings, hasKey: Boolean(config.encryptedKey), hasSenseVoice: await hasSenseVoice(localModels()) }
   })
   handle('pick-whisper', async (value) => {
     const kind = z.enum(['exe', 'model']).parse(value)
@@ -271,7 +287,7 @@ function registerHandlers() {
   })
   handle('save-settings', async (value, keyValue, clear) => {
     const settings: Settings = settingsSchema.parse(value)
-    const key = z.string().trim().max(4096).parse(keyValue)
+    const key = apiKeySchema.parse(keyValue)
     if (settings.apiBase) modelEndpoint(settings.apiBase)
     const old = await loadConfig()
     if ([settings.whisperExe, settings.whisperModel].some((p) => p && !isAbsolute(p))) throw new Error('请选择完整的本地路径')
@@ -280,13 +296,18 @@ function registerHandlers() {
       : clear === true || old.settings.apiBase !== settings.apiBase ? '' : old.encryptedKey
     await saveAtomic(join(app.getPath('userData'), 'settings.json'), JSON.stringify({ settings, key: encryptedKey }))
   })
+  handle('test-model', (value, keyValue, clear) => runJob('model-test', async (signal) => {
+    const settings = settingsSchema.parse(value)
+    const key = getApiKey(settings, await loadConfig(), apiKeySchema.parse(keyValue), clear === true)
+    await testModelConnection(createModel(settings, key), signal)
+  }))
   handle('chat', (value, ctx) => runJob('ai', async (signal) => {
     const project = readProject(value)
     const context = aiContextSchema.parse(ctx)
     const config = await loadConfig()
     return runAgent({
       project, context, settings: config.settings,
-      key: config.encryptedKey ? safeStorage.decryptString(Buffer.from(config.encryptedKey, 'base64')) : '',
+      key: getApiKey(config.settings, config),
       signal,
       analyze: (working, id) => analyzeClip(working, id, signal),
       frame: async (path, time, frameSignal) => {
@@ -298,7 +319,7 @@ function registerHandlers() {
       progress: (message) => event({ type: 'ai', message }),
     })
   }))
-  handle('cancel', (kind) => jobs.get(z.enum(['ai', 'export', 'transcribe', 'inspect']).parse(kind))?.abort())
+  handle('cancel', (kind) => jobs.get(z.enum(['ai', 'export', 'transcribe', 'inspect', 'model-test']).parse(kind))?.abort())
 }
 
 void app.whenReady().then(async () => {

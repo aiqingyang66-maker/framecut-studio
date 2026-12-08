@@ -1,11 +1,11 @@
-import type { Settings } from './bridge'
+import { isModelConfigured, transcriptionProvider, type Settings } from './bridge'
 
-type Implementation = 'editor' | 'partial' | 'model' | 'frames' | 'whisper'
+type Implementation = 'editor' | 'partial' | 'model' | 'frames' | 'transcription'
 type Capability = readonly [name: string, implementation?: Implementation, detail?: string]
 
 export const capabilityGroups = [
   { title: '感知理解', capabilities: [
-    ['语音识别', 'whisper'], ['逐字对时间'],
+    ['语音识别', 'transcription'], ['逐字对时间'],
     ['台词理解', 'model', '读取导入或转录的台词'], ['画面理解', 'frames', '按时间点提取画面'],
     ['视频理解'], ['镜头切分', 'editor', 'FFmpeg 检测镜头突变并切分'],
     ['画面质量检查', 'partial', '本地检测黑场和静止画面'], ['认人（人脸）'], ['说话人识别'],
@@ -44,21 +44,29 @@ type ConfiguredCapability = {
   configurable?: boolean
 }
 
-export function capabilityStatus(capability: Capability, settings: Settings): ConfiguredCapability {
+export function capabilityStatus(capability: Capability, settings: Settings, hasSenseVoice: boolean): ConfiguredCapability {
   const [, implementation, detail = ''] = capability
-  const hasModel = Boolean(settings.apiBase && settings.model)
+  const hasModel = isModelConfigured(settings)
+  const claude = settings.modelProvider === 'claude-code'
+  const modelName = claude ? settings.claudeModel || 'Claude Code' : settings.model
   switch (implementation) {
     case 'editor':
       return { status: '可用', detail }
     case 'partial':
       return { status: '部分可用', detail }
-    case 'whisper':
+    case 'transcription':
+      if (transcriptionProvider(settings) === 'sensevoice') {
+        return hasSenseVoice
+          ? { status: '可用', detail: 'SenseVoiceSmall · CPU 离线转录', configurable: true }
+          : { status: '需配置', detail: '使用随包模型，或在源码目录下载模型', configurable: true }
+      }
       return settings.whisperExe && settings.whisperModel
         ? { status: '已配置', detail: 'whisper.cpp · 本地转录', configurable: true }
         : { status: '需配置', detail: '选择 whisper.cpp 和本地模型', configurable: true }
     case 'model':
-      return { status: hasModel ? '已配置' : '需配置', detail: hasModel ? `${settings.model} · ${detail}` : detail, configurable: true }
+      return { status: hasModel ? '已配置' : '需配置', detail: hasModel ? `${modelName} · ${detail}` : detail, configurable: true }
     case 'frames':
+      if (claude) return { status: '需配置', detail: '选择支持图片输入的 Chat Completions 模型', configurable: true }
       return {
         status: !hasModel ? '需配置' : settings.allowFrames ? '已配置' : '需开启',
         detail: hasModel ? `${settings.model} · ${detail}` : `${detail} · 需要支持图片输入的模型`,

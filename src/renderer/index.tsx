@@ -4,7 +4,7 @@ import {
   ArrowDownToLine, Captions, Check, ChevronDown, CircleAlert, Clapperboard, ClipboardCheck, FilePlus2, Film, FolderOpen,
   Link, Mic, Pencil, Plus, Redo2, Save, Send, Settings2, Sparkles, Square, Undo2, Volume2,
 } from 'lucide-react'
-import type { Bridge, Selection } from '../shared/bridge'
+import { isModelConfigured, type Bridge, type Selection } from '../shared/bridge'
 import {
   applyCommand, clamp, clipAt, clipLayout, frame, fps, freshProject, projectDuration, readProject,
   type Asset, type CommandName, type DrawPoint, type Project, type Track,
@@ -71,7 +71,7 @@ function App() {
     return () => clearTimeout(timer)
   }, [notice])
   const refreshSettings = () => void api.settings().then((settings) => {
-    setConfigured(Boolean(settings.apiBase && settings.model))
+    setConfigured(isModelConfigured(settings))
   }).catch(() => setConfigured(false))
   useEffect(refreshSettings, [])
 
@@ -426,7 +426,7 @@ function App() {
     <footer className="statusbar">
       <span><i className={busy ? 'working' : ''}/>{jobStatus || (dirty ? '未保存' : (filename || '本地工程'))}</span>
       {(busy === 'export' || busy === 'transcribe' || busy === 'inspect') && <button className="stop-link" onClick={() => void api.cancel(busy)}>停止任务</button>}
-      <span className="foot-right">Windows 桌面版 · v0.2.0</span>
+      <span className="foot-right">Windows 桌面版 · v0.3.0</span>
     </footer>
     {notice && <div role={notice.error ? 'alert' : 'status'} className={`toast ${notice.error ? 'error' : ''}`}>{notice.error ? <CircleAlert size={17}/> : <Check size={17}/>}<span>{notice.text}</span></div>}
     {review && <QualityReview issues={review.issues} analysis={Boolean(review.scene)} onClose={() => setReview(null)}

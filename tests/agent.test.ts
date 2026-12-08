@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { test } from 'node:test'
-import { defaultSettings } from '../src/shared/bridge'
+import { defaultSettings, settingsSchema, transcriptionProvider } from '../src/shared/bridge'
 import { applyCommand, freshProject, type Asset } from '../src/shared/project'
-import { modelEndpoint, runAgent } from '../src/main/agent'
+import { runAgent } from '../src/main/agent'
+import { createModel, modelEndpoint, testModelConnection } from '../src/main/model'
 
 test('模型读取台词，再将花字和音效提交为同帧且独立的图层', async (t) => {
   let turns = 0
@@ -56,4 +57,54 @@ test('模型地址只允许 HTTPS 或本机 HTTP', () => {
   assert.equal(modelEndpoint('https://api.example.com/v1/').href, 'https://api.example.com/v1/chat/completions')
   assert.throws(() => modelEndpoint('http://api.example.com/v1'))
   assert.throws(() => modelEndpoint('https://user:secret@api.example.com/v1'))
+})
+
+test('0.2 版设置仍可加载，同时沿用原有转录配置', () => {
+  const { modelProvider: _provider, claudeModel: _claude, transcriptionProvider: _transcription, ...previousSettings } = defaultSettings
+  assert.deepEqual(settingsSchema.parse(previousSettings), defaultSettings)
+  assert.equal(transcriptionProvider(settingsSchema.parse(previousSettings)), 'sensevoice')
+  const whisper = settingsSchema.parse({ ...previousSettings, whisperExe: 'C:/whisper.exe', whisperModel: 'C:/weights.bin' })
+  assert.equal(transcriptionProvider(whisper), 'whisper-cpp')
+  assert.equal(transcriptionProvider({ ...whisper, transcriptionProvider: 'sensevoice' }), 'sensevoice')
+})
+
+test('连接测试验证工具参数，连通但只回复文本时给出错误', async (t) => {
+  let valid = false
+  const server = createServer(async (req, res) => {
+    assert.equal(req.url, '/v1/chat/completions')
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    const { messages, tools } = JSON.parse(Buffer.concat(chunks).toString())
+    assert.equal(messages.length, 2)
+    const name = tools[0].function.name
+    const nonce = messages[1].content.match(/[0-9a-f-]{36}/)?.[0]
+    const message = valid ? { content: null, tool_calls: [
+      { id: 'check', type: 'function', function: { name, arguments: JSON.stringify({ nonce }) } },
+    ] } : { content: '连接正常' }
+    res.end(JSON.stringify({ choices: [{ message }] }))
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => { server.closeAllConnections(); server.close() })
+  const address = server.address()
+  assert(address && typeof address !== 'string')
+  const model = createModel({ ...defaultSettings, apiBase: `http://127.0.0.1:${address.port}/v1`, model: 'mock' }, '')
+  await assert.rejects(() => testModelConnection(model, new AbortController().signal), /未返回正确的工具调用/)
+  valid = true
+  await testModelConnection(model, new AbortController().signal)
+})
+
+test('Claude Code 适配器只使用结构化剪辑指令，并传递选定模型名', async () => {
+  const model = createModel({ ...defaultSettings, modelProvider: 'claude-code', claudeModel: 'sonnet' }, '', async (args, input) => {
+    assert.equal(args[args.indexOf('--tools') + 1], '')
+    assert.equal(args[args.indexOf('--model') + 1], 'sonnet')
+    assert(args.includes('--safe-mode') && args.includes('--no-session-persistence'))
+    const { messages, tools } = JSON.parse(input)
+    const nonce = messages[1].content.match(/[0-9a-f-]{36}/)?.[0]
+    return JSON.stringify({ is_error: false, structured_output: { reply: '', calls: [
+      { name: tools[0].function.name, arguments: JSON.stringify({ nonce }) },
+    ] } })
+  })
+  assert.equal(model.supportsFrames, false)
+  await testModelConnection(model, new AbortController().signal)
 })

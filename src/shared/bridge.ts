@@ -2,15 +2,25 @@ import { z } from 'zod'
 import { type Asset, type Project, type Transcript } from './project'
 
 export const settingsSchema = z.object({
+  modelProvider: z.enum(['openai', 'claude-code']).default('openai'),
   apiBase: z.string().trim().max(2048),
   model: z.string().trim().max(200),
+  claudeModel: z.string().trim().max(200).regex(/^(?:[a-zA-Z0-9][a-zA-Z0-9_.:/-]*)?$/, 'Claude 模型名格式不正确').default(''),
   allowFrames: z.boolean(),
+  transcriptionProvider: z.enum(['auto', 'sensevoice', 'whisper-cpp']).default('auto'),
   whisperExe: z.string().trim().max(2048),
   whisperModel: z.string().trim().max(2048),
 })
 export type Settings = z.infer<typeof settingsSchema>
 export const defaultSettings: Settings = {
-  apiBase: '', model: '', allowFrames: false, whisperExe: '', whisperModel: '',
+  modelProvider: 'openai', apiBase: '', model: '', claudeModel: '',
+  allowFrames: false, transcriptionProvider: 'auto', whisperExe: '', whisperModel: '',
+}
+export const isModelConfigured = (settings: Settings) =>
+  settings.modelProvider === 'claude-code' || Boolean(settings.apiBase && settings.model)
+export function transcriptionProvider(settings: Settings) {
+  if (settings.transcriptionProvider !== 'auto') return settings.transcriptionProvider
+  return settings.whisperExe && settings.whisperModel ? 'whisper-cpp' : 'sensevoice'
 }
 export const selectionSchema = z.object({
   track: z.enum(['video', 'effects', 'sound']),
@@ -42,10 +52,11 @@ export type Bridge = {
   save: (project: Project, saveAs: boolean) => Promise<string | null>
   reset: () => Promise<void>
   exportMovie: (project: Project) => Promise<string | null>
-  settings: () => Promise<Settings & { hasKey: boolean }>
+  settings: () => Promise<Settings & { hasKey: boolean; hasSenseVoice: boolean }>
   saveSettings: (settings: Settings, key: string, clear: boolean) => Promise<void>
+  testModel: (settings: Settings, key: string, clear: boolean) => Promise<void>
   pickWhisper: (kind: 'exe' | 'model') => Promise<string | null>
   chat: (project: Project, context: AiContext) => Promise<{ project: Project; reply: string; edits: number }>
-  cancel: (kind: 'ai' | 'export' | 'transcribe' | 'inspect') => Promise<void>
+  cancel: (kind: 'ai' | 'export' | 'transcribe' | 'inspect' | 'model-test') => Promise<void>
   onEvent: (listener: (event: UiEvent) => void) => () => void
 }

@@ -1,22 +1,26 @@
 {
   "name": "framecut-studio",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Windows AI video editing and motion graphics workspace",
   "main": "build/main/index.cjs",
-  "engines": {"node": ">=22.12"},
+  "engines": {
+    "node": ">=22.12"
+  },
   "scripts": {
     "build": "npm run typecheck && vite build && node scripts/build-main.mjs",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
     "start": "electron .",
-    "package:win": "npm run build && electron-builder --win portable --x64"
+    "models:download": "node scripts/download-sensevoice.mjs",
+    "package:win": "npm run models:download && npm run build && electron-builder --win portable --x64"
   },
   "dependencies": {
     "@resvg/resvg-js": "2.6.2",
     "lucide-react": "^0.468.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
+    "sherpa-onnx-node": "1.13.3",
     "zod": "^4.1.0"
   },
   "devDependencies": {
@@ -34,8 +38,24 @@
   "build": {
     "appId": "studio.framecut.desktop",
     "productName": "FrameCut Studio",
-    "directories": {"output": "release"},
-    "files": ["build/**/*", "package.json"],
-    "win": {"signAndEditExecutable": false}
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "build/**/*",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "node_modules/sherpa-onnx-win-x64/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": ".models/SenseVoiceSmall",
+        "to": "SenseVoiceSmall"
+      }
+    ],
+    "win": {
+      "signAndEditExecutable": false
+    }
   }
 }

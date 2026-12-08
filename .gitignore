@@ -1,6 +1,7 @@
 node_modules/
 build/
 release/
+.models/
 *.log
 *.framecut.json
 .env*

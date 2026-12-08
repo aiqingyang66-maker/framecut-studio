@@ -15,6 +15,7 @@ const bridge: Bridge = {
   exportMovie: (project) => call('export', project),
   settings: () => call('settings'),
   saveSettings: (settings, key, clear) => call('save-settings', settings, key, clear),
+  testModel: (settings, key, clear) => call('test-model', settings, key, clear),
   pickWhisper: (kind) => call('pick-whisper', kind),
   chat: (project, context) => call('chat', project, context),
   cancel: (kind) => call('cancel', kind),
