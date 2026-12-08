@@ -61,6 +61,10 @@ button.primary:not(:disabled):hover { background: #c1afff; color: #120a2a; borde
 .inspector > header { position: sticky; top: 0; z-index: 1; background: var(--panel); }
 .properties { padding: 10px 11px; margin: 0; border: 0; min-width: 0; display: grid; gap: 7px; border-bottom: 1px solid var(--border); }
 .properties:disabled { opacity: .62; }
+.clip-media-actions { display: grid; gap: 5px; margin-top: 7px; }
+.clip-repair-frame { position: relative; cursor: crosshair; touch-action: none; }
+.clip-repair-frame img { width: 100%; display: block; user-select: none; }
+.clip-repair-box { position: absolute; box-sizing: border-box; border: 2px solid #fff; box-shadow: 0 0 0 1px #000; pointer-events: none; }
 .properties h3 { margin: 0; font-size: 13px; font-weight: 650; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .properties h3 svg { vertical-align: text-bottom; color: var(--accent-bright); }
 .property-range { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 11px; }

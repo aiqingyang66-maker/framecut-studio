@@ -24,6 +24,7 @@ import { timecode } from './format'
 import { reviewProject, type ReviewIssue } from '../shared/review'
 import { parseProofreadingReference, reviewApprovedNames } from '../shared/proofreading'
 import { searchAssets } from '../shared/search'
+import { derivativeLabel, type MediaDerivative } from '../shared/media-edit'
 import './style.css'
 import './edigent.css'
 
@@ -319,6 +320,49 @@ function App() {
       error(value)
     }
   }
+  const beatCuts = () => {
+    if (!clip || project.locked.includes('video')) return
+    setPlaying(false)
+    void run('inspect', '正在检测音轨的节拍…', async () => {
+      const times = await api.analyzeBeats(project, clip.id)
+      if (!times.length) throw new Error('所选片段未检测到明显的节拍')
+      commit(applyCommand(project, 'split_clip_at_scenes', { id: clip.id, times }))
+      setNotice({ text: `已按 ${times.length} 处明显节拍切分` })
+    })
+  }
+  const openRepairFrame = async () => {
+    if (!clip) return
+    setPlaying(false)
+    let image: string | undefined
+    await run('inspect', '正在读取源画面…', async () => { image = await api.repairFrame(project, clip.id, time) })
+    return image
+  }
+  const maskImage = () => {
+    void run('inspect', '正在处理静态图片抠像…', async () => {
+      const output = await api.maskStillImage()
+      if (output) setNotice({ text: `已保存透明 PNG · ${output}` })
+    })
+  }
+  const separateStems = () => {
+    if (!clip) return
+    setPlaying(false)
+    void run('inspect', '正在以 CPU 分离人声与伴奏…', async () => {
+      const directory = await api.separateStems(project, clip.id)
+      if (directory) setNotice({ text: `已保存人声与伴奏 WAV · ${directory}` })
+    })
+  }
+  const processClip = (options: MediaDerivative) => {
+    if (!clip) return
+    setPlaying(false)
+    void run('inspect', `正在处理源片段 · ${derivativeLabel[options.kind]}…`, async () => {
+      const asset = await api.processClip(project, clip.id, options)
+      if (!asset) return
+      commit({ ...project, assets: [...project.assets, asset] })
+      setAssetId(asset.id)
+      setAssetQuery('')
+      setNotice({ text: `已保存并导入 ${asset.name}` })
+    })
+  }
   const remove = () => {
     if (!selection) return
     const names = { video: 'delete_clip', effects: 'delete_effect', sound: 'delete_sound' } as const
@@ -426,6 +470,7 @@ function App() {
               <button className="btn" disabled={Boolean(busy)} onClick={() => { setPlaying(false); setGenerationPage('create') }}>
                 <Sparkles size={15}/> AI 生成
               </button>
+              <button className="btn" disabled={Boolean(busy)} onClick={maskImage}>图片抠像</button>
             </div>
             {project.assets.length > 0 && <input className="asset-search" type="search" aria-label="搜索素材"
               value={assetQuery} maxLength={200} onChange={(event) => setAssetQuery(event.target.value)} placeholder="搜索素材、台词、场记或人物"/>}
@@ -449,6 +494,7 @@ function App() {
           </div>}
         </section>
         <Inspector project={project} selection={selection} busy={Boolean(busy)} command={command}
+          beatCuts={beatCuts} separateStems={separateStems} openRepairFrame={openRepairFrame} processClip={processClip}
           aspect={(aspect) => { if (!active.current) commit({ ...project, aspect }) }}/>
       </aside>
 

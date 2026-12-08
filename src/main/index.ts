@@ -9,6 +9,7 @@ import { aiContextSchema, defaultSettings, qualityReviewKind, settingsSchema, su
 import { clapQuerySchema } from '../shared/clap'
 import { assetSchema, clipLayout, parseSubtitles, readProject, type Asset, type Project } from '../shared/project'
 import { faceReviewDataSchema, reviewFaceObstructions } from '../shared/face-review'
+import { derivativeLabel, derivativeSchema, mediaModelFields } from '../shared/media-edit'
 import { runAgent } from './agent'
 import { analyzeBeatReference } from './beat-analysis'
 import { registerGenerationHandlers } from './generation-ipc'
@@ -19,6 +20,9 @@ import { hasSenseVoice, transcribeSenseVoice } from './sensevoice'
 import { analyzeVideoClip, audioExtensions, checkAudioPath, checkVideoPath, exportMovie, grabFrame, inspectAudio, inspectMedia, makeProxy, makeSounds, mediaTool } from './media'
 import { onlineLibrary, storeOnlineAsset } from './online'
 import { clapStatus, rankMusic, setupClap } from './clap'
+import { detectBeatCuts } from './media-beats'
+import { renderMediaDerivative } from './media-derivatives'
+import { configuredMediaModels, maskStillImage, separateClipStems } from './media-models'
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'framecut-media', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true } },
@@ -54,13 +58,32 @@ function registered(id: unknown) {
   return path
 }
 
-function analyzeClip(project: Project, id: string, signal: AbortSignal) {
+function registeredClip(project: Project, id: string) {
   const clip = clipLayout(project).find((item) => item.id === id)
   if (!clip) throw new Error('请选中要分析的视频片段')
   const asset = project.assets.find((item) => item.id === clip.assetId)
   const path = registered(clip.assetId)
   if (path !== asset?.path) throw new Error('素材已失效，请重新链接')
+  return { path, clip, asset }
+}
+
+function analyzeClip(project: Project, id: string, signal: AbortSignal) {
+  const { path, clip } = registeredClip(project, id)
   return analyzeVideoClip(path, clip, signal)
+}
+
+async function chooseProcessedOutput(name: string, ext: string, additionalSources: string[] = []) {
+  const result = await dialog.showSaveDialog(window, {
+    defaultPath: `${name}.${ext}`, filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
+  })
+  if (result.canceled || !result.filePath) return null
+  const output = extname(result.filePath).toLowerCase() === `.${ext}` ? result.filePath : `${result.filePath}.${ext}`
+  const canonical = async (file: string) => (await realpath(file).catch(() => resolve(file))).toLowerCase()
+  const destination = await canonical(output)
+  for (const source of [...assetPaths.values(), ...additionalSources]) {
+    if (await canonical(source) === destination) throw new Error('输出位置不能覆盖原素材')
+  }
+  return output
 }
 
 async function openFile(options: OpenDialogOptions) {
@@ -276,6 +299,49 @@ function registerHandlers() {
     }
     return reviewFaceObstructions(project, data)
   }))
+  handle('analyze-beats', (value, id) => runJob('inspect', (signal) => {
+    const { path, clip, asset } = registeredClip(readProject(value), z.string().uuid().parse(id))
+    if (!asset.hasAudio) throw new Error('所选视频没有音轨')
+    return detectBeatCuts(path, clip, signal)
+  }))
+  handle('repair-frame', (value, id, position) => runJob('inspect', (signal) => {
+    const { path, clip } = registeredClip(readProject(value), z.string().uuid().parse(id))
+    const time = z.number().min(0).parse(position)
+    const selected = Math.max(clip.from, Math.min(clip.to - clip.speed / 30, clip.from + (time - clip.start) * clip.speed))
+    return grabFrame(path, selected, signal)
+  }))
+  handle('process-clip', (value, id, rawOptions) => runJob('inspect', async (signal) => {
+    const { path, clip } = registeredClip(readProject(value), z.string().uuid().parse(id))
+    const options = derivativeSchema.parse(rawOptions)
+    const output = await chooseProcessedOutput(`${basename(path, extname(path))}-${derivativeLabel[options.kind]}`, 'mp4')
+    if (!output) return null
+    signal.throwIfAborted()
+    await renderMediaDerivative(path, clip, options, output, signal)
+    const asset = await inspectMedia(output)
+    remember(asset)
+    return asset
+  }))
+  handle('mask-still-image', () => runJob('inspect', async (signal) => {
+    const { settings } = await loadConfig()
+    if (!(await configuredMediaModels(settings)).masking) throw new Error('请先在设置 → 本地素材模型中配置 U²-Net')
+    const [source] = await openFile({ properties: ['openFile'], filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] })
+    if (!source) return null
+    const output = await chooseProcessedOutput(`${basename(source, extname(source))}-抠像`, 'png', [source])
+    if (!output) return null
+    signal.throwIfAborted()
+    await maskStillImage(source, output, settings, signal)
+    return output
+  }))
+  handle('separate-stems', (value, id) => runJob('inspect', async (signal) => {
+    const { path, clip, asset } = registeredClip(readProject(value), z.string().uuid().parse(id))
+    if (!asset.hasAudio) throw new Error('所选视频没有音轨')
+    const { settings } = await loadConfig()
+    if (!(await configuredMediaModels(settings)).stems) throw new Error('请先在设置 → 本地素材模型中配置 Spleeter')
+    const [directory] = await openFile({ title: '选择人声与伴奏 WAV 的输出目录', properties: ['openDirectory', 'createDirectory'] })
+    if (!directory) return null
+    signal.throwIfAborted()
+    return separateClipStems(path, clip, directory, settings, signal)
+  }))
   handle('open', async () => {
     const [path] = await openFile({ properties: ['openFile'], filters: [{ name: 'FrameCut 工程', extensions: ['json'] }] })
     if (!path) return null
@@ -337,7 +403,16 @@ function registerHandlers() {
   }))
   handle('settings', async () => {
     const config = await loadConfig()
-    return { ...config.settings, hasKey: Boolean(config.encryptedKey), hasSenseVoice: await hasSenseVoice(localModels()) }
+    return { ...config.settings, hasKey: Boolean(config.encryptedKey), hasSenseVoice: await hasSenseVoice(localModels()),
+      mediaModels: await configuredMediaModels(config.settings) }
+  })
+  handle('pick-media-model', async (value) => {
+    const field = z.enum(mediaModelFields).parse(value)
+    const [file] = await openFile(field === 'spleeterModelDir' ? { properties: ['openDirectory'] } : {
+      properties: ['openFile'],
+      filters: field === 'u2netModel' ? [{ name: 'ONNX 模型', extensions: ['onnx'] }] : [{ name: '程序', extensions: ['exe'] }],
+    })
+    return file ?? null
   })
   handle('pick-whisper', async (value) => {
     const kind = z.enum(['exe', 'model']).parse(value)

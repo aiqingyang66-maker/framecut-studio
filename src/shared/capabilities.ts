@@ -1,6 +1,8 @@
 import { isModelConfigured, supportsGeminiVideo, transcriptionProvider, type Settings } from './bridge'
 
-type Implementation = 'editor' | 'partial' | 'model' | 'frames' | 'transcription' | 'generation' | 'video-analysis' | 'clap'
+import type { ConfiguredMediaModels } from './media-edit'
+
+type Implementation = 'editor' | 'partial' | 'model' | 'frames' | 'transcription' | 'generation' | 'video-analysis' | 'clap' | keyof ConfiguredMediaModels
 type Capability = readonly [name: string, implementation?: Implementation, detail?: string]
 
 export const capabilityGroups = [
@@ -27,11 +29,15 @@ export const capabilityGroups = [
     ['音乐生成', 'generation'], ['音效生成', 'generation'], ['数字人与口型同步', 'generation'], ['3D 生成', 'generation'],
   ] },
   { title: '素材处理', capabilities: [
-    ['剪辑、变速、转场', 'partial', '剪辑、变速可用 · 转场待接入'],
-    ['调色与滤镜', 'partial', '亮度、对比度、饱和度 · 色彩预设待接入'], ['响度统一'], ['跟着拍子剪'],
+    ['剪辑、变速、转场', 'editor', '剪辑、变速与黑场／白场淡入淡出'],
+    ['调色与滤镜', 'partial', '亮度、对比度、饱和度 · 色彩预设待接入'], ['响度统一', 'editor', '导出时按片段应用 FFmpeg EBU R128 响度处理'],
+    ['跟着拍子剪', 'editor', '按音轨低频瞬态自动切分所选片段'],
     ['剪口修整', 'editor', '按字幕压缩台词间隔'],
-    ['人像抠像'], ['人声分离'], ['降噪与人声增强'], ['超分辨率与补帧'],
-    ['去水印与画面修复'], ['代码处理素材'],
+    ['人像抠像', 'masking', 'U²-Net · CPU 静态图片抠像与透明 PNG'],
+    ['人声分离', 'stems', 'sherpa-onnx / Spleeter · CPU 输出两路 WAV'],
+    ['降噪与人声增强', 'editor', '导出时对片段应用 FFT 降噪、均衡与压缩'],
+    ['超分辨率与补帧', 'partial', 'Lanczos 放大与运动补偿至 60 FPS · AI 超分辨率待接入'],
+    ['去水印与画面修复', 'partial', '手动框选固定区域并以周边像素修复'], ['代码处理素材'],
   ] },
   { title: '包装设计', capabilities: [
     ['花字、贴纸、人名条', 'editor', '可编辑图层 · 内置问号、星星、爱心贴纸'],
@@ -48,9 +54,10 @@ type ConfiguredCapability = {
   status: '可用' | '部分可用' | '已配置' | '需配置' | '需开启' | '需检测' | '待接入'
   detail: string
   configurable?: boolean
+  mediaConfig?: boolean
 }
 
-export function capabilityStatus(capability: Capability, settings: Settings, hasSenseVoice: boolean, generationEnabled = false, hasClap = false): ConfiguredCapability {
+export function capabilityStatus(capability: Capability, settings: Settings, hasSenseVoice: boolean, generationEnabled = false, hasClap = false, mediaModels?: ConfiguredMediaModels): ConfiguredCapability {
   const [, implementation, detail = ''] = capability
   const hasModel = isModelConfigured(settings)
   const claude = settings.modelProvider === 'claude-code'
@@ -62,6 +69,9 @@ export function capabilityStatus(capability: Capability, settings: Settings, has
       return { status: '部分可用', detail }
     case 'clap':
       return { status: hasClap ? '可用' : '需配置', detail: hasClap ? detail : `${detail} · 需在「音乐相似度」中准备模型` }
+    case 'masking':
+    case 'stems':
+      return { status: mediaModels?.[implementation] ? '已配置' : '需配置', detail, configurable: true, mediaConfig: true }
     case 'transcription':
       if (transcriptionProvider(settings) === 'sensevoice') {
         return hasSenseVoice

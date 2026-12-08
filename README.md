@@ -36,12 +36,35 @@ npm.cmd start
 4. 例如：选中片段后输入「他说『太贵了』的时候加『钱包告急』，配一个叮声」。AI 可以读取带时间的台词、按需取帧，再提交可编辑的包装图层。大模型调用期间会发送请求文本、相关工程上下文和工具返回给配置的服务。开启允许取帧后，模型也能请求发送画面。可撤销操作会按整轮应用。
 5. 保存工程并按需导出 H.264/AAC MP4。工程保存素材的绝对路径，移动原片后应重新链接素材。
 
+### 素材处理
+
+- 选中时间线片段，在「入场转场」选择黑场或白场。边界前后各最多约 0.25 秒淡出和淡入画面与原音，成片时长和图层位置保持不变。
+- 在片段属性中启用「导出响度统一」或「导出降噪与人声增强」。响度统一在片段音量和音效混合之前以 −16 LUFS、−2 dBTP 为目标。降噪与增强包括高通、FFT 降噪、对白频段均衡和压缩。
+- 「属性 → 素材处理 → 按节拍切分」按低频瞬态切分当前片段，可一次撤销。每次可分析最多 5 分钟源音频，输出最多 500 个切点。用节拍明显的素材效果较好。
+- 「Lanczos 放大」「60 帧补帧」和「框选修复区域」读取所选片段的源区间，另存 MP4 后导入素材库。放大至多 2 倍，限制在横屏 3840×2160 或其竖屏尺寸内。补帧使用 FFmpeg 运动补偿。框选修复用周边像素填补固定矩形。工程导出仍使用当前画布和 30 FPS，单独生成的 MP4 保留提高后的尺寸或帧率。
+
+### 本地素材模型
+
+在「设置 → 本地素材模型」选择下列本机文件并保存。两项功能均使用 CPU，模型、图片和音频保存在本机。Windows 便携版不附带这些可选模型、Python 环境或分轨程序。
+
+- **U²-Net 静态图片抠像**。在 Windows x64 安装 Python 3.13 和 [Microsoft Visual C++ x64 可再发行组件](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)。创建独立的 Python 环境并安装 CPU 运行依赖。
+
+  ```powershell
+  py -3.13 -m venv .models\u2net-python
+  .\.models\u2net-python\Scripts\python.exe -m pip install onnxruntime==1.23.2 numpy pillow
+  ```
+
+  在设置中选择该环境的 `Scripts\python.exe` 和 [u2netp.onnx](https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx)。模型 SHA-256 为 `309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8`。[U²-Net 源码和许可（Apache-2.0）](https://github.com/xuebinqin/U-2-Net/blob/master/LICENSE)由原项目提供。点击素材库的「图片抠像」打开 JPEG、PNG 或 WebP 并保存带透明通道的 PNG。U²-Net 是显著前景检测模型，适用于静态人像和其他清楚的主体。
+- **sherpa-onnx / Spleeter 人声与伴奏**。解压 [sherpa-onnx v1.13.3 Windows x64 CPU 静态版](https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.3/sherpa-onnx-v1.13.3-win-x64-static-MT-Release-no-tts.tar.bz2) 和 [Spleeter 两轨 FP16 模型](https://github.com/k2-fsa/sherpa-onnx/releases/download/source-separation-models/sherpa-onnx-spleeter-2stems-fp16.tar.bz2)。选择 `bin\sherpa-onnx-offline-source-separation.exe`，再选择包含 `vocals.fp16.onnx` 和 `accompaniment.fp16.onnx` 的目录。选中带音轨的片段，点击「素材处理 → 导出人声与伴奏 WAV」在指定位置新建分轨文件夹。每次最多处理 10 分钟，输出为两份独立的 44.1 kHz 双声道 WAV。此流程无需安装 Spleeter Python 包。[sherpa-onnx 许可（Apache-2.0）](https://github.com/k2-fsa/sherpa-onnx/blob/v1.13.3/LICENSE) · [Spleeter 许可（MIT）](https://github.com/deezer/spleeter/blob/master/LICENSE)。
+
 ## 验证
 
 ```powershell
 npm.cmd test
 npm.cmd run build
 ```
+
+如需运行可选媒体模型实际推理用例，设置 `FRAMECUT_U2NET_PYTHON`、`FRAMECUT_U2NET_ONNX`、`FRAMECUT_U2NET_IMAGE` 指向 Python、模型和带清楚前景的测试图片，设置 `FRAMECUT_SPLEETER_EXE`、`FRAMECUT_SPLEETER_MODELS`、`FRAMECUT_SPLEETER_AUDIO` 指向 CLI、模型目录以及 [sherpa-onnx 示例音频](https://github.com/k2-fsa/sherpa-onnx/releases/download/source-separation-models/audio_example.wav)，然后运行 `npm.cmd test`。
 
 ## 在线素材与本地音乐相似度
 

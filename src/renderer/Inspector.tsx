@@ -5,6 +5,8 @@ import { clipLayout, type CommandName, type Project } from '../shared/project'
 import { titleFonts } from '../shared/typefaces'
 import { AnimationSource } from './AnimationSource'
 import { timecode } from './format'
+import { ClipMediaTools } from './ClipMediaTools'
+import type { MediaDerivative } from '../shared/media-edit'
 
 const animationFields = [
   { key: 'travel', label: '位移倍率', min: 0, max: 2 },
@@ -34,6 +36,8 @@ function NumberField({ label, value, update, min = 0, max, step = 0.01 }: {
 export function Inspector(props: {
   project: Project; selection: Selection | null; busy: boolean;
   command: (name: CommandName, data: unknown) => void; aspect: (aspect: Project['aspect']) => void;
+  beatCuts: () => void; separateStems: () => void; openRepairFrame: () => Promise<string | undefined>;
+  processClip: (options: MediaDerivative) => void;
 }) {
   const { project, selection, command } = props
   const clip = selection?.track === 'video' ? clipLayout(project).find((item) => item.id === selection.id) : undefined
@@ -58,6 +62,23 @@ export function Inspector(props: {
       <NumberField label="源出点（秒）" value={clip.to} max={asset.duration} update={(to) => command('edit_clip', { id: clip.id, to })}/>
       <NumberField label="速度" value={clip.speed} min={0.5} max={2} step={0.1} update={(speed) => command('edit_clip', { id: clip.id, speed })}/>
       <NumberField label="音量" value={clip.volume} max={1} step={0.05} update={(volume) => command('edit_clip', { id: clip.id, volume })}/>
+      {clip.start > 0 && <label className="property-row"><span>入场转场</span>
+        <select value={clip.transition ?? 'cut'} onChange={(event) => command('edit_clip', { id: clip.id, transition: event.target.value })}>
+          <option value="cut">直接切换</option><option value="black">淡入淡出黑场</option><option value="white">淡入淡出白场</option>
+        </select>
+      </label>}
+      {asset.hasAudio && <>
+        <label className="property-row" title="导出时将本片段按 −16 LUFS、−2 dBTP 处理"><span>导出响度统一</span>
+          <input type="checkbox" checked={clip.normalizeAudio ?? false}
+            onChange={(event) => command('edit_clip', { id: clip.id, normalizeAudio: event.target.checked })}/>
+        </label>
+        <label className="property-row" title="导出时应用 FFT 降噪、均衡与压缩"><span>导出降噪与人声增强</span>
+          <input type="checkbox" checked={clip.speechCleanup ?? false}
+            onChange={(event) => command('edit_clip', { id: clip.id, speechCleanup: event.target.checked })}/>
+        </label>
+      </>}
+      <ClipMediaTools hasAudio={asset.hasAudio} beatCuts={props.beatCuts} separateStems={props.separateStems}
+        openRepairFrame={props.openRepairFrame} processClip={props.processClip}/>
       <button className="btn" disabled={asset.transcript.length < 2 || project.locked.includes('captions')}
         title="按字幕压缩选中片段中至少 1.2 秒的台词间隔，默认保留 0.4 秒"
         onClick={() => command('trim_dialogue_gaps', { id: clip.id })}>压缩台词间隔</button>

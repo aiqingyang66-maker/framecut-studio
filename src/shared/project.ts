@@ -3,6 +3,7 @@ import { titleFonts, type TitleFont } from './typefaces'
 import { animationSchema } from './animation'
 import { assetRecordSchema, catalogSchema } from './asset-records'
 import { provenanceSchema } from './online'
+import { clipMediaProps } from './media-edit'
 
 export const fps = 30
 export const frame = (seconds: number) => Math.round(seconds * fps) / fps
@@ -31,6 +32,7 @@ const clipProps = {
   startPanY: z.number().min(0).max(1).optional(),
   endPanX: z.number().min(0).max(1).optional(),
   endPanY: z.number().min(0).max(1).optional(),
+  ...clipMediaProps,
 }
 export const clipSchema = z.object({ id, assetId: id, ...clipProps })
   .refine(({ from, to, speed }) => to - from >= speed / fps - 1e-8)
@@ -253,9 +255,11 @@ function trimDialogueGaps(project: Project, input: z.output<typeof commands.trim
   const original = project.clips[index]
   const starts = [original.from, ...cuts.map((cut) => sourceTime(cut.to))]
   const ends = [...cuts.map((cut) => sourceTime(cut.from)), original.to]
-  const segments = starts.map((from, position) => ({
-    ...sliceClip(original, from, ends[position]), id: position === 0 ? original.id : crypto.randomUUID(),
-  }))
+  const segments = starts.map((from, position) => {
+    const segment = { ...sliceClip(original, from, ends[position]), id: position === 0 ? original.id : crypto.randomUUID() }
+    if (position > 0) delete segment.transition
+    return segment
+  })
   project.clips = [...project.clips.slice(0, index), ...segments, ...project.clips.slice(index + 1)]
 
   const shift = (start: number) => {
@@ -295,7 +299,9 @@ export function applyCommand(project: Project, name: CommandName, input: unknown
         const from = boundaries[part - 1]
         const to = boundaries[part]
         if (to - from < clip.speed / fps - 1e-8) throw new Error('切点必须位于片段内部，且至少相隔一帧')
-        segments.push({ ...sliceClip(next.clips[index], from, to), id: part === 1 ? id : crypto.randomUUID() })
+        const segment = { ...sliceClip(next.clips[index], from, to), id: part === 1 ? id : crypto.randomUUID() }
+        if (part > 1) delete segment.transition
+        segments.push(segment)
       }
       next.clips.splice(index, 1, ...segments)
       break

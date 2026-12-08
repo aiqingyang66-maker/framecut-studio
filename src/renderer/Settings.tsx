@@ -2,6 +2,14 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Bot, Check, FolderOpen, Plug, Settings2, X } from 'lucide-react'
 import { defaultSettings, isModelConfigured, supportsGeminiVideo, transcriptionProvider, type Settings as Config, type Bridge } from '../shared/bridge'
 import { capabilityGroups, capabilityStatus } from '../shared/capabilities'
+import { mediaModelFields, type ConfiguredMediaModels } from '../shared/media-edit'
+
+const mediaFields = {
+  u2netPython: ['U²-Net Python', '选择已安装依赖的 python.exe'],
+  u2netModel: ['U²-Net 模型', '选择 u2netp.onnx'],
+  spleeterExe: ['sherpa-onnx 程序', '选择 sherpa-onnx-offline-source-separation.exe'],
+  spleeterModelDir: ['Spleeter 模型目录', '选择含两个 .fp16.onnx 的目录'],
+} as const
 
 export function Settings({ api, onClose, onSaved, onOpenGeneration }: {
   api: Bridge; onClose: () => void; onSaved: () => void; onOpenGeneration: () => void;
@@ -11,13 +19,14 @@ export function Settings({ api, onClose, onSaved, onOpenGeneration }: {
   const [hasSenseVoice, setHasSenseVoice] = useState(false)
   const [generationEnabled, setGenerationEnabled] = useState(false)
   const [hasClap, setHasClap] = useState(false)
+  const [mediaModels, setMediaModels] = useState<ConfiguredMediaModels>()
   const [key, setKey] = useState('')
   const [clear, setClear] = useState(false)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(true)
   const [checking, setChecking] = useState(false)
   const [passed, setPassed] = useState(false)
-  const [page, setPage] = useState<'model' | 'capabilities'>('model')
+  const [page, setPage] = useState<'model' | 'capabilities' | 'media'>('model')
   const change = <K extends keyof Config>(field: K, value: Config[K]) => {
     setData((old) => ({ ...old, [field]: value }))
     setPassed(false)
@@ -25,9 +34,10 @@ export function Settings({ api, onClose, onSaved, onOpenGeneration }: {
   }
   useEffect(() => {
     void api.clapStatus().then(({ ready }) => setHasClap(ready)).catch(() => setHasClap(false))
-    void api.settings().then(({ hasKey, hasSenseVoice, ...settings }) => {
+    void api.settings().then(({ hasKey, hasSenseVoice, mediaModels, ...settings }) => {
       setHasKey(hasKey)
       setHasSenseVoice(hasSenseVoice)
+      setMediaModels(mediaModels)
       setData(settings)
     })
       .catch((error: Error) => setError(error.message)).finally(() => setSaving(false))
@@ -80,25 +90,39 @@ export function Settings({ api, onClose, onSaved, onOpenGeneration }: {
         <button type="button" className="btn" aria-pressed={page === 'capabilities'} onClick={() => setPage('capabilities')}>AI 能力</button>
         <button type="button" className="btn" aria-pressed={page === 'model'} onClick={() => setPage('model')}>模型接入</button>
         <button type="button" className="btn" disabled={saving || checking} onClick={onOpenGeneration}>生成接入</button>
+        <button type="button" className="btn" aria-pressed={page === 'media'} onClick={() => setPage('media')}>本地素材模型</button>
       </nav>
       {page === 'capabilities' ? <div className="capability-groups">
         {capabilityGroups.map(({ title, capabilities }) => <table className="capability-table" key={title}>
           <caption>{title}</caption>
           <thead><tr><th scope="col">能力</th><th scope="col">状态</th><th scope="col">模型与功能</th></tr></thead>
           <tbody>{capabilities.map((capability) => {
-            const { status, detail, configurable } = capabilityStatus(capability, data, hasSenseVoice, generationEnabled, hasClap)
+            const { status, detail, configurable, mediaConfig } = capabilityStatus(capability, data, hasSenseVoice, generationEnabled, hasClap, mediaModels)
             return <tr key={capability[0]}>
               <th scope="row">{capability[0]}</th>
               <td><span className="capability-state" data-status={status}>{status}</span></td>
               <td><div className="capability-detail">
                 <span>{detail}</span>
                 {configurable && <button type="button" className="btn"
-                  onClick={capability[1] === 'generation' ? onOpenGeneration : () => setPage('model')}>配置</button>}
+                  onClick={capability[1] === 'generation' ? onOpenGeneration : () => setPage(mediaConfig ? 'media' : 'model')}>配置</button>}
               </div></td>
             </tr>
           })}</tbody>
         </table>)}
-      </div> : <>
+      </div> : page === 'media' ? <fieldset className="model-fields" disabled={saving || checking}>
+        <p className="review-help">安装方式见项目 README 的「本地素材模型」。程序使用 CPU 在本机处理素材。</p>
+        {mediaModelFields.map((field) => <label key={field}><span>{mediaFields[field][0]}</span>
+          <div className="modal-path"><input readOnly value={data[field] ?? ''} placeholder={mediaFields[field][1]}/>
+            <button type="button" className="icon-btn" aria-label={mediaFields[field][1]} onClick={async () => {
+              try {
+                const path = await api.pickMediaModel(field)
+                if (path) change(field, path)
+              } catch (error) { setError((error as Error).message) }
+            }}><FolderOpen size={16}/></button>
+            <button type="button" className="btn" disabled={!data[field]} onClick={() => change(field, '')}>清除</button>
+          </div>
+        </label>)}
+      </fieldset> : <>
       <h3><Bot size={16}/> 模型接入</h3>
       <fieldset className="model-fields" disabled={saving || checking}>
       <label><span>主模型接口</span><select value={data.modelProvider} onChange={(event) => change('modelProvider', event.target.value as Config['modelProvider'])}>

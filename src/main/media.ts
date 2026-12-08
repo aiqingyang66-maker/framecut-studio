@@ -9,14 +9,15 @@ import { overlaySvg } from '../shared/overlay'
 import { titleFonts } from '../shared/typefaces'
 import { canvasSize, clipLayout, clipCamera, cueLength, fps, frame, projectDuration, timelineTranscript, type Asset, type Project } from '../shared/project'
 import type { ClipAnalysis } from '../shared/bridge'
+import { exportMediaFilters } from './export-media-filters'
 
 const runFile = promisify(execFile)
 const videoExtensions = new Set(['.mp4', '.mov', '.mkv', '.webm', '.m4v', '.avi', '.mts'])
 export const audioExtensions = ['mp3', 'wav', 'flac', 'm4a', 'ogg', 'opus']
 let filterFileOption: Promise<string> | undefined
-export const mediaTool = async (cmd: string, args: string[], timeout = 30_000, signal?: AbortSignal) => {
+export const mediaTool = async (cmd: string, args: string[], timeout = 30_000, signal?: AbortSignal, cwd?: string) => {
   try {
-    return await runFile(cmd, args, { windowsHide: true, timeout, signal, maxBuffer: 8 * 1024 * 1024, encoding: 'buffer' })
+    return await runFile(cmd, args, { windowsHide: true, timeout, signal, cwd, maxBuffer: 8 * 1024 * 1024, encoding: 'buffer' })
   } catch (error) {
     const failure = error as { code?: string; stderr?: Buffer }
     if (failure.code === 'ENOENT') throw new Error(`找不到 ${cmd}。请确认处理程序路径或 PATH 设置。`)
@@ -206,6 +207,7 @@ export async function exportMovie(
       await checkVideoPath(asset.path)
       const input = index + firstClip
       const clipTime = clip.frames / fps
+      const processing = exportMediaFilters(clips, index)
       args.push('-ss', clip.from.toFixed(6), '-t', (clip.to - clip.from).toFixed(6), '-protocol_whitelist', 'file', '-i', asset.path)
       const video = [
         `setpts=(PTS-STARTPTS)/${clip.speed}`, `fps=${fps}`,
@@ -221,10 +223,13 @@ export async function exportMovie(
         video.push('scale=iw*2:ih*2:flags=bicubic',
           `zoompan=z='${interpolate('zoom')}':x='(iw-iw/zoom)*(${interpolate('x')})':y='(ih-ih/zoom)*(${interpolate('y')})':d=1:s=${width}x${height}:fps=${fps}`)
       }
-      video.push('setsar=1', 'format=yuv420p')
+      video.push('setsar=1', 'format=yuv420p', ...processing.video)
       filters.push(`[${input}:v:0]${video.join(',')}[v${index}]`)
       filters.push(asset.hasAudio
-        ? `[${input}:a:0]asetpts=PTS-STARTPTS,atempo=${clip.speed},aresample=48000,aformat=channel_layouts=stereo,volume=${clip.volume},apad,atrim=duration=${clipTime}[a${index}]`
+        ? `[${input}:a:0]${[
+          'asetpts=PTS-STARTPTS', `atempo=${clip.speed}`, 'aresample=48000', 'aformat=channel_layouts=stereo',
+          ...processing.audio, `volume=${clip.volume}`, 'apad', `atrim=duration=${clipTime}`,
+        ].join(',')}[a${index}]`
         : `anullsrc=r=48000:cl=stereo,atrim=duration=${clipTime}[a${index}]`)
     }
     const joins = clips.map((_, index) => `[v${index}][a${index}]`).join('')

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Clapperboard, Maximize, Pause, Play, Video } from 'lucide-react'
-import { canvasSize, clipAt, clipCamera, clamp, cueDuration, fps, projectDuration, timelineTranscript, type DrawPoint, type Project } from '../shared/project'
+import { canvasSize, clipLayout, clipCamera, clamp, cueDuration, fps, projectDuration, timelineTranscript, type DrawPoint, type Project } from '../shared/project'
+import { clipFades } from '../shared/media-edit'
 import { overlaySvg } from '../shared/overlay'
 import { timecode } from './format'
 import { DrawingSurface } from './DrawingSurface'
@@ -20,7 +21,18 @@ export function Preview(props: {
   const duration = projectDuration(project)
   const captions = useMemo(() => timelineTranscript(project), [project])
   const frameTime = Math.floor((time + 1e-7) * fps) / fps
-  const current = clipAt(project, Math.min(frameTime, Math.max(0, duration - 1 / fps)))
+  const clips = useMemo(() => clipLayout(project), [project])
+  const positionedTime = Math.min(frameTime, Math.max(0, duration - 1 / fps))
+  const index = clips.findIndex((clip) => positionedTime >= clip.start && positionedTime < clip.end)
+  const current = clips[index]
+  const fades = current ? clipFades(clips, index, fps) : undefined
+  const fromStart = current ? (positionedTime - current.start) * fps : 0
+  const toEnd = current ? (current.end - positionedTime) * fps : 0
+  const fade = fades?.in && fromStart < fades.in.frames
+    ? { color: fades.in.color, opacity: 1 - fromStart / fades.in.frames }
+    : fades?.out && toEnd < fades.out.frames
+      ? { color: fades.out.color, opacity: 1 - toEnd / fades.out.frames }
+      : undefined
   const asset = project.assets.find((item) => item.id === current?.assetId)
   const revision = asset && props.knownProxies[asset.id]
   const src = asset && `framecut-media://${revision ? 'proxy' : 'asset'}/${asset.id}?rev=${revision ?? 0}`
@@ -31,12 +43,12 @@ export function Preview(props: {
     const element = video.current
     if (!element || !current || !element.readyState) return
     element.playbackRate = current.speed
-    element.volume = current.volume
+    element.volume = current.volume * (1 - (fade?.opacity ?? 0))
     if (Math.abs(element.currentTime - sourceTime) > (playing ? 0.16 : 0.014)) element.currentTime = sourceTime
     if (playing && element.paused) void element.play().catch(() => {})
     if (!playing && !element.paused) element.pause()
   }
-  useEffect(ensureFrame, [src, sourceTime, current?.speed, current?.volume, playing])
+  useEffect(ensureFrame, [src, sourceTime, current?.speed, current?.volume, fade?.opacity, playing])
 
   useEffect(() => {
     for (const [key, element] of players.current) {
@@ -83,6 +95,7 @@ export function Preview(props: {
         {src && <div className="preview-video-mask"><video src={src} key={src} ref={video} playsInline preload="auto"
           style={{ filter: grade, transform }}
           onLoadedMetadata={ensureFrame} onCanPlay={ensureFrame} onError={() => setFailed(src)}/></div>}
+        {fade && <div className="preview-overlay" aria-hidden="true" style={{ backgroundColor: fade.color, opacity: fade.opacity }}/>}
         {current && <div className="preview-overlay" aria-hidden="true" dangerouslySetInnerHTML={{ __html: overlaySvg(project, captions, frameTime) }}/>}
         {!current && <div className="empty-screen"><div className="empty-icon"><Clapperboard size={30} strokeWidth={1.5}/></div>
           <strong>从一段视频开始</strong><span>导入素材并加入时间线</span></div>}

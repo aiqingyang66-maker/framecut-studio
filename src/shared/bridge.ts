@@ -4,6 +4,7 @@ import { type Asset, type Project, type Transcript } from './project'
 import type { ReviewResult } from './review'
 import type { OnlineResult, OnlineSearch } from './online'
 import type { ClapQuery, ClapRank, ClapStatus } from './clap'
+import type { ConfiguredMediaModels, MediaDerivative, MediaModelField } from './media-edit'
 
 export const settingsSchema = z.object({
   modelProvider: z.enum(['openai', 'claude-code']).default('openai'),
@@ -15,6 +16,10 @@ export const settingsSchema = z.object({
   transcriptionProvider: z.enum(['auto', 'sensevoice', 'whisper-cpp']).default('auto'),
   whisperExe: z.string().trim().max(2048),
   whisperModel: z.string().trim().max(2048),
+  u2netPython: z.string().trim().max(2048).optional(),
+  u2netModel: z.string().trim().max(2048).optional(),
+  spleeterExe: z.string().trim().max(2048).optional(),
+  spleeterModelDir: z.string().trim().max(2048).optional(),
 })
 export type Settings = z.infer<typeof settingsSchema>
 export const defaultSettings: Settings = {
@@ -75,14 +80,20 @@ export type Bridge = {
   transcribe: (id: string) => Promise<Transcript[]>
   analyzeClip: (project: Project, clipId: string) => Promise<ClipAnalysis>
   runQualityReview: (project: Project, kind: QualityReviewKind) => Promise<ReviewResult | null>
+  analyzeBeats: (project: Project, clipId: string) => Promise<number[]>
+  repairFrame: (project: Project, clipId: string, time: number) => Promise<string>
+  processClip: (project: Project, clipId: string, options: MediaDerivative) => Promise<Asset | null>
+  maskStillImage: () => Promise<string | null>
+  separateStems: (project: Project, clipId: string) => Promise<string | null>
   open: () => Promise<{ project: Project; name: string } | null>
   save: (project: Project, saveAs: boolean) => Promise<string | null>
   reset: () => Promise<void>
   exportMovie: (project: Project) => Promise<string | null>
-  settings: () => Promise<Settings & { hasKey: boolean; hasSenseVoice: boolean }>
+  settings: () => Promise<Settings & { hasKey: boolean; hasSenseVoice: boolean; mediaModels: ConfiguredMediaModels }>
   saveSettings: (settings: Settings, key: string, clear: boolean) => Promise<void>
   testModel: (settings: Settings, key: string, clear: boolean) => Promise<void>
   pickWhisper: (kind: 'exe' | 'model') => Promise<string | null>
+  pickMediaModel: (field: MediaModelField) => Promise<string | null>
   chat: (project: Project, context: AiContext) => Promise<{ project: Project; reply: string; edits: number }>
   cancel: (kind: 'ai' | 'export' | 'transcribe' | 'inspect' | 'model-test' | 'clap') => Promise<void>
   onEvent: (listener: (event: UiEvent) => void) => () => void
