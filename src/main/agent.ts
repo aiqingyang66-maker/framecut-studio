@@ -8,6 +8,11 @@ import { createModel, defineTool, type ImagePart as Part, type Message } from '.
 const readTranscript = z.object({ from: z.number().min(0), to: z.number().min(0), contains: z.string().max(80).optional() })
 const readFrame = z.object({ time: z.number().min(0) })
 const reviewRange = readTranscript.pick({ from: true, to: true })
+const readSequence = reviewRange.extend({
+  assetId: z.string().uuid().optional().describe('参考视频的素材 ID，省略时按成片时间读取'),
+  samples: z.number().int().min(2).max(6).default(4),
+})
+const imageLimit = 8
 const assetQuery = z.object({ query: z.string().trim().min(1).max(200) })
 const analyzeInput = commands.split_clip.pick({ id: true })
 
@@ -60,7 +65,10 @@ export async function runAgent(options: {
     ...Object.entries(descriptions).map(([name, description]) => defineTool(name, description, commands[name as AgentEdit])),
   ]
   if (options.analyze) tools.push(defineTool('analyze_clip', '本地检测片段内的镜头切换、黑场和静止画面，结果为成片秒数。', analyzeInput))
-  if (allowFrames) tools.push(defineTool('inspect_frame', '读取某个成片时点的原视频画面，用于避开人物和判断内容。', readFrame))
+  if (allowFrames) tools.push(
+    defineTool('inspect_frame', '读取某个成片时点的原视频画面，用于避开人物和判断内容。', readFrame),
+    defineTool('inspect_sequence', '对成片选区或工程中的参考视频均匀抽帧，返回各帧和时间区间内已有的台词。可用于比较视觉风格和画面变化。', readSequence),
+  )
   let project = options.project
   let edits = 0
   let images = 0
@@ -76,7 +84,7 @@ export async function runAgent(options: {
     if (!turn.tool_calls?.length) return { project, reply: turn.content?.trim() || (edits ? `已应用 ${edits} 项编辑。` : '模型没有返回可显示的内容。'), edits }
     if (turn.tool_calls.length > 32) throw new Error('模型在一步中返回了过多操作')
     messages.push({ role: 'assistant', content: turn.content ?? null, tool_calls: turn.tool_calls })
-    const inspected: { time: number; url: string }[] = []
+    const inspected: { label: string; url: string }[] = []
     for (const call of turn.tool_calls) {
       signal.throwIfAborted()
       const name = call.function.name
@@ -117,12 +125,38 @@ export async function runAgent(options: {
           options.progress('正在读取选区画面…')
           const { time } = readFrame.parse(input)
           const clip = clipAt(project, time)
-          if (!clip || images >= 4) throw new Error('此时点没有视频，或已达到本轮取帧上限')
+          if (!clip || images >= imageLimit) throw new Error('此时点没有视频，或已达到本轮取帧上限')
           const asset = project.assets.find((item) => item.id === clip.assetId)!
           const sourceTime = Math.min(clip.to - 0.001, clip.from + (time - clip.start) * clip.speed)
-          inspected.push({ time, url: await options.frame(asset.path, sourceTime, signal) })
+          inspected.push({ label: `成片时间 ${time} 秒`, url: await options.frame(asset.path, sourceTime, signal) })
           images++
           content = { time, image: '这一时点的图像随工具结果附上' }
+        } else if (name === 'inspect_sequence' && allowFrames) {
+          const { from, to, samples, assetId } = readSequence.parse(input)
+          const reference = project.assets.find((asset) => asset.id === assetId)
+          if (assetId && !reference) throw new Error('找不到参考视频')
+          const end = Math.min(to, reference?.duration ?? projectDuration(project))
+          if (end <= from) throw new Error('所选区间内没有视频')
+          const count = Math.min(samples, imageLimit - images)
+          if (count < 2) throw new Error('本轮剩余取帧次数不足，请分次处理')
+          options.progress('正在提取参考画面与台词…')
+          const timestamps: number[] = []
+          for (let index = 0; index < count; index++) {
+            const time = from + (end - from) * (index + .5) / count
+            const clip = reference ? undefined : clipAt(project, time)
+            const asset = reference ?? project.assets.find((item) => item.id === clip?.assetId)
+            if (!asset) continue
+            const sourceTime = clip ? Math.min(clip.to - .001, clip.from + (time - clip.start) * clip.speed) : time
+            const position = Number(time.toFixed(3))
+            const label = `${reference ? `参考素材「${reference.name}」` : '成片'}时间 ${position} 秒`
+            inspected.push({ label, url: await options.frame(asset.path, sourceTime, signal) })
+            images++
+            timestamps.push(position)
+          }
+          const transcript = (reference?.transcript ?? timelineTranscript(project))
+            .filter((line) => line.end > from && line.start < end)
+            .slice(0, 50).map((line) => ({ ...line, text: line.text.slice(0, 500) }))
+          content = { timestamps, transcript, timing: reference ? '参考素材时间' : '成片时间', evidence: '均匀采样的静帧与已有台词' }
         } else if (Object.hasOwn(descriptions, name)) {
           options.progress('正在编辑时间线…')
           project = applyCommand(project, name as AgentEdit, input)
@@ -139,8 +173,8 @@ export async function runAgent(options: {
     }
     if (inspected.length) messages.push({
       role: 'user',
-      content: inspected.flatMap(({ time, url }): Part[] => [
-        { type: 'text', text: `以下为成片时间 ${time} 秒的素材帧。` },
+      content: inspected.flatMap(({ label, url }): Part[] => [
+        { type: 'text', text: `${label}的素材帧。` },
         { type: 'image_url', image_url: { url } },
       ]),
     })

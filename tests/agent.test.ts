@@ -53,6 +53,57 @@ test('模型读取台词，再将花字和音效提交为同帧且独立的图�
   assert.equal(project.effects.length, 0)
 })
 
+test('主模型可读取未加入时间线的参考素材画面和台词', async (t) => {
+  const asset: Asset = {
+    id: crypto.randomUUID(), path: 'C:/private/reference.mp4', name: '参考.mp4',
+    duration: 10, hasAudio: true, transcript: [{ start: 2, end: 3, text: '看这里' }],
+  }
+  const requests: { messages: { role: string; content: unknown }[]; tools: { function: { name: string } }[] }[] = []
+  const server = createServer(async (req, res) => {
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    const turn = JSON.parse(Buffer.concat(chunks).toString())
+    requests.push(turn)
+    const tool = turn.tools.find((item: { function: { name: string } }) => item.function.name === 'inspect_sequence')
+    const message = requests.length === 1 && tool ? { content: null, tool_calls: [{
+      id: 'sample', type: 'function', function: {
+        name: 'inspect_sequence', arguments: JSON.stringify({ assetId: asset.id, from: 0, to: 12, samples: 2 }),
+      },
+    }] } : { content: '参考片段风格已分析。' }
+    res.end(JSON.stringify({ choices: [{ message }] }))
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => { server.closeAllConnections(); server.close() })
+  const address = server.address()
+  assert(address && typeof address !== 'string')
+  const sampled: number[] = []
+  const options = {
+    project: { ...freshProject(), assets: [asset] },
+    context: { prompt: '分析参考.mp4的构图', time: 0, selection: null, history: [] },
+    settings: { ...defaultSettings, allowFrames: true, apiBase: `http://127.0.0.1:${address.port}/v1`, model: 'mock' },
+    key: '', signal: new AbortController().signal,
+    frame: async (path: string, time: number) => {
+      assert.equal(path, asset.path)
+      sampled.push(time)
+      return 'data:image/jpeg;base64,AA=='
+    },
+    progress: () => {},
+  }
+  const result = await runAgent(options)
+  assert.equal(result.edits, 0)
+  assert.deepEqual(sampled, [2.5, 7.5])
+  const payload = JSON.stringify(requests[1].messages)
+  assert.match(payload, /看这里/)
+  assert.match(payload, /参考素材「参考.mp4」时间 2.5/)
+  assert.equal(payload.match(/data:image\/jpeg/g)?.length, 2)
+  assert.doesNotMatch(payload, /C:\/private/)
+  requests.length = 0
+  await runAgent({ ...options, settings: { ...options.settings, allowFrames: false } })
+  assert(requests[0].tools.every(({ function: { name } }) => !name.startsWith('inspect_')))
+  assert.deepEqual(sampled, [2.5, 7.5])
+})
+
 test('模型地址只允许 HTTPS 或本机 HTTP', () => {
   assert.equal(modelEndpoint('https://api.example.com/v1/').href, 'https://api.example.com/v1/chat/completions')
   assert.throws(() => modelEndpoint('http://api.example.com/v1'))
