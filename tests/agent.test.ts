@@ -53,6 +53,60 @@ test('模型读取台词，再将花字和音效提交为同帧且独立的图�
   assert.equal(project.effects.length, 0)
 })
 
+test('主模型读取已保存的人脸和说话人分析，旧素材返回可用状态，音频可落轨', async (t) => {
+  const asset: Asset = {
+    id: crypto.randomUUID(), path: 'C:/private/face.mp4', name: 'face.mp4', duration: 4, hasAudio: true,
+    transcript: [], faces: { interval: .5, width: 160, height: 90, boxes: [
+      { time: 1, person: 1, score: .9, x: .4, y: .2, width: .2, height: .3 },
+    ] }, speakers: [{ start: 0, end: 2, speaker: 1 }],
+  }
+  const audio: Asset = {
+    id: crypto.randomUUID(), path: 'C:/private/music.wav', name: 'music.wav', duration: 2,
+    hasAudio: true, kind: 'audio', transcript: [],
+  }
+  const project = applyCommand({ ...freshProject(), assets: [asset, audio] }, 'insert_clip', { assetId: asset.id })
+  const replies: Record<string, unknown> = {}
+  let turns = 0
+  const call = (name: string, args: Record<string, unknown>, id = name) => ({
+    id, type: 'function', function: { name, arguments: JSON.stringify(args) },
+  })
+  const server = createServer(async (request, response) => {
+    const chunks = []
+    for await (const chunk of request) chunks.push(chunk)
+    const data = JSON.parse(Buffer.concat(chunks).toString())
+    assert.doesNotMatch(JSON.stringify(data), /C:\/private/)
+    for (const message of data.messages.filter((item: { role: string }) => item.role === 'tool')) {
+      replies[message.tool_call_id] = JSON.parse(message.content)
+    }
+    response.end(JSON.stringify({ choices: [{ message: turns++ === 0 ? { content: null, tool_calls: [
+      call('read_asset_analysis', { assetId: asset.id, from: .5, to: 1.5 }),
+      call('read_asset_analysis', { assetId: audio.id, from: 0, to: 2 }, 'legacy'),
+      call('review_faces', { from: 0, to: 4 }),
+      call('add_asset_sound', { assetId: audio.id, start: 1, volume: .4 }),
+    ] } : { content: '分析已读取，音乐已加入。' } }] }))
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => { server.closeAllConnections(); server.close() })
+  const address = server.address()
+  assert(address && typeof address !== 'string')
+  const result = await runAgent({
+    project, context: { prompt: '读已分析的人物并加入音乐', time: 0, selection: null, history: [] },
+    settings: { ...defaultSettings, apiBase: `http://127.0.0.1:${address.port}/v1`, model: 'mock' },
+    key: '', signal: new AbortController().signal,
+    frame: async () => assert.fail('unexpected frame'), progress: () => {},
+  })
+  assert.deepEqual(replies.read_asset_analysis, {
+    assetId: asset.id, interval: .5, faces: asset.faces!.boxes, speakers: asset.speakers,
+    truncated: false, available: { faces: true, speakers: true },
+  })
+  assert.deepEqual(replies.legacy, { assetId: audio.id, truncated: false, available: { faces: false, speakers: false } })
+  assert.equal(result.edits, 1)
+  assert.equal(result.project.sounds[0].assetId, audio.id)
+  assert.equal(result.project.sounds[0].start, 1)
+  assert.equal(project.sounds.length, 0)
+})
+
 test('主模型可读取未加入时间线的参考素材画面和台词', async (t) => {
   const asset: Asset = {
     id: crypto.randomUUID(), path: 'C:/private/reference.mp4', name: '参考.mp4',

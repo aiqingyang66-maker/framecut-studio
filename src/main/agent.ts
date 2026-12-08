@@ -110,7 +110,7 @@ export async function runAgent(options: {
           const matches = timelineTranscript(project).filter((line) =>
             line.end > from && line.start < to && (!contains || line.text.includes(contains)),
           )
-          content = { matches: matches.slice(0, 100), truncated: matches.length > 100, timing: '句段范围，非逐字对齐' }
+          content = { matches: matches.slice(0, 100), truncated: matches.length > 100, timing: '成片时间，words 存在时提供词级时间戳' }
         } else if (name === 'search_assets') {
           const { query } = assetQuery.parse(input)
           const matches = searchAssets(project.assets, query, project.catalog)
