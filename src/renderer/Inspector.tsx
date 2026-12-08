@@ -1,8 +1,17 @@
 import { ArrowDown, ArrowUp, Captions, ChevronDown, Film, SlidersHorizontal } from 'lucide-react'
 import type { Selection } from '../shared/bridge'
+import { defaultAnimation } from '../shared/animation'
 import { clipLayout, type CommandName, type Project } from '../shared/project'
 import { titleFonts } from '../shared/typefaces'
+import { AnimationSource } from './AnimationSource'
 import { timecode } from './format'
+
+const animationFields = [
+  { key: 'travel', label: '位移倍率', min: 0, max: 2 },
+  { key: 'zoom', label: '缩放倍率', min: .25, max: 2 },
+  { key: 'spin', label: '旋转倍率', min: 0, max: 2 },
+  { key: 'opacity', label: '不透明度', min: 0, max: 1 },
+] as const
 
 function NumberField({ label, value, update, min = 0, max, step = 0.01 }: {
   label: string; value: number; update: (value: number) => void; min?: number; max?: number; step?: number;
@@ -25,6 +34,7 @@ export function Inspector(props: {
   const clip = selection?.track === 'video' ? clipLayout(project).find((item) => item.id === selection.id) : undefined
   const asset = project.assets.find((item) => item.id === clip?.assetId)
   const effect = selection?.track === 'effects' ? project.effects.find((item) => item.id === selection.id) : undefined
+  const animation = effect?.animation
   const sound = selection?.track === 'sound' ? project.sounds.find((item) => item.id === selection.id) : undefined
   return <section className="inspector" aria-label="属性面板">
     <header className="panel-bar"><span><SlidersHorizontal size={15}/> 属性</span><ChevronDown size={14}/></header>
@@ -89,10 +99,22 @@ export function Inspector(props: {
           {Object.entries(titleFonts).map(([id, face]) => <option key={id} value={id} style={{ fontFamily: face.family }}>{face.label}</option>)}
         </select>
       </label>}
-      <label className="property-row"><span>动效</span><select value={effect.style} onChange={(e) => command('edit_effect', { id: effect.id, style: e.target.value })}>
+      <label className="property-row"><span>动效</span><select value={animation ? 'keyframes' : effect.style} onChange={(e) => {
+        const value = e.target.value
+        command('edit_effect', value === 'keyframes' ? { id: effect.id, animation: defaultAnimation() }
+          : { id: effect.id, style: value, animation: null })
+      }}>
+        <option value="keyframes">自定义关键帧</option>
         <option value="pop">弹出</option><option value="slide">滑入</option><option value="pulse">呼吸</option>
         <option value="fade">淡入</option><option value="none">静态</option>
       </select></label>
+      {animation && <AnimationSource key={effect.id} animation={animation}
+        update={(updated) => command('edit_effect', { id: effect.id, animation: updated })}/>}
+      {animation && animationFields.map(({ key, label, min, max }) =>
+        <NumberField key={key} label={label} value={animation.parameters[key]} min={min} max={max} step={.05}
+          update={(value) => command('edit_effect', { id: effect.id,
+            animation: { ...animation, parameters: { ...animation.parameters, [key]: value } },
+          })}/>)}
       <label className="property-row"><span>颜色</span><input type="color" value={effect.color} onChange={(e) => command('edit_effect', { id: effect.id, color: e.target.value })}/></label>
       <NumberField label="开始（秒）" value={effect.start} update={(start) => command('edit_effect', { id: effect.id, start })}/>
       <NumberField label="时长（秒）" min={0.034} max={300} value={effect.duration} update={(duration) => command('edit_effect', { id: effect.id, duration })}/>

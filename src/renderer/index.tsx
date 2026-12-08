@@ -5,6 +5,7 @@ import {
   Link, Mic, Pencil, Plus, Save, Send, Settings2, Sparkles, Square, Volume2,
 } from 'lucide-react'
 import { isModelConfigured, type Bridge, type Selection } from '../shared/bridge'
+import { defaultAnimation } from '../shared/animation'
 import {
   applyCommand, clamp, clipAt, clipLayout, frame, fps, freshProject, projectDuration, readProject,
   type Asset, type CommandName, type DrawPoint, type Project, type Track,
@@ -289,6 +290,10 @@ function App() {
   const placeEffect = () => {
     command('add_effect', { start: effectStart(), duration: 1.4, text: '新花字', shape: 'text', style: 'pop', x: 0.5, y: 0.38, color: '#ffdc58', size: 68 })
   }
+  const placeAnimation = () => {
+    command('add_effect', { start: effectStart(), duration: 2, text: '自定义动画', shape: 'badge', style: 'none',
+      x: .5, y: .38, color: '#ffdc58', size: 68, animation: defaultAnimation() })
+  }
   const placeDrawing = (points: DrawPoint[]) => {
     command('add_effect', { start: effectStart(), duration: 2, text: '自由画', shape: 'drawing',
       style: 'none', x: .5, y: .5, color: '#ffdc58', size: 50, points })
@@ -390,6 +395,7 @@ function App() {
           onDraw={drawing && canDraw ? placeDrawing : undefined}/>
         <div className="stage-tools">
           <button className="btn" disabled={Boolean(busy) || !duration} onClick={placeEffect}><Sparkles size={14}/> 花字</button>
+          <button className="btn" disabled={!canDraw} onClick={placeAnimation}>代码动画</button>
           <button className="btn" disabled={!canDraw} aria-pressed={drawing && canDraw} title="在预览上拖动画线"
             onClick={() => { setPlaying(false); setDrawing(!drawing) }}><Pencil size={14}/> 自由画</button>
           <button className="btn" disabled={Boolean(busy) || !duration}

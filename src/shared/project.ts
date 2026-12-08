@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { titleFonts, type TitleFont } from './typefaces'
+import { animationSchema } from './animation'
 
 export const fps = 30
 export const frame = (seconds: number) => Math.round(seconds * fps) / fps
@@ -37,6 +38,7 @@ const effectProps = {
   color: z.string().regex(/^#[0-9a-f]{6}$/i), size: z.number().min(14).max(190),
   typeface: z.enum(['default', ...Object.keys(titleFonts) as TitleFont[]]).optional(),
   sticker: stickerSchema.optional(), points: drawingPoints.optional(),
+  animation: animationSchema.optional(),
 }
 const soundProps = { start: seconds, preset: soundSchema, volume: z.number().min(0).max(1) }
 export const effectSchema = z.object({ id, ...effectProps })
@@ -121,7 +123,7 @@ export const commands = {
     keepGap: z.number().min(0.1).max(10).default(0.4),
   }),
   add_effect: z.object(effectProps),
-  edit_effect: z.object({ id, ...z.object(effectProps).partial().shape }),
+  edit_effect: z.object({ id, ...z.object(effectProps).partial().shape, animation: animationSchema.nullish() }),
   delete_effect: z.object({ id }),
   add_sound: z.object(soundProps),
   edit_sound: z.object({ id, ...z.object(soundProps).partial().shape }),
@@ -284,10 +286,12 @@ export function applyCommand(project: Project, name: CommandName, input: unknown
       break
     }
     case 'edit_effect': {
-      const data = commands.edit_effect.parse(input)
+      const { animation, ...data } = commands.edit_effect.parse(input)
       if (data.start !== undefined && data.start >= projectDuration(next)) throw new Error('动效起点超出了时间线')
       const index = indexOf(next.effects, data.id)
       next.effects[index] = { ...next.effects[index], ...data }
+      if (animation === null) delete next.effects[index].animation
+      else if (animation) next.effects[index].animation = animation
       if (data.start !== undefined) next.effects[index].start = frame(data.start)
       break
     }

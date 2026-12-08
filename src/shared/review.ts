@@ -1,8 +1,26 @@
 import { canvasSize, projectDuration, timelineTranscript, type Project } from './project'
 import { captionLayout, effectLayout, lineWidth } from './overlay'
+import type { Animation } from './animation'
 
 type Box = { left: number; right: number; top: number; bottom: number }
 type Layer = { box: Box; effectId?: string; start: number; end: number }
+
+function animationEnvelope(animation: Animation, box: Box, x: number, y: number, width: number, height: number): Box {
+  const { keyframes, parameters } = animation
+  const scale = Math.max(...keyframes.map((frame) => frame.scale)) * parameters.zoom
+  const dx = keyframes.map((frame) => frame.x * width * parameters.travel)
+  const dy = keyframes.map((frame) => frame.y * height * parameters.travel)
+  // A rotating rectangle stays within the circle through its farthest corner.
+  const rotating = parameters.spin !== 0 && keyframes.some((frame) => frame.rotation !== 0)
+  const radius = Math.hypot(Math.max(x - box.left, box.right - x), Math.max(y - box.top, box.bottom - y))
+  return {
+    left: x + Math.min(...dx) + (rotating ? -radius : box.left - x) * scale,
+    right: x + Math.max(...dx) + (rotating ? radius : box.right - x) * scale,
+    top: y + Math.min(...dy) + (rotating ? -radius : box.top - y) * scale,
+    bottom: y + Math.max(...dy) + (rotating ? radius : box.bottom - y) * scale,
+  }
+}
+
 export type ReviewIssue = {
   time: number
   effectId?: string
@@ -38,10 +56,12 @@ export function reviewProject(project: Project, from = 0, to = projectDuration(p
 
   for (const effect of project.effects) {
     if (!inRange(effect.start, effect.start + effect.duration)) continue
+    const { animation } = effect
+    if (animation && (animation.parameters.opacity === 0 || animation.keyframes.every((frame) => frame.opacity === 0))) continue
     const { rows, plateWidth, plateHeight } = effectLayout(effect, width)
     // Cover the full motion envelope. Glyph widths are an estimate shared with the SVG layout.
-    const scale = effect.style === 'pop' ? 1.1 : effect.style === 'pulse' ? 1.09 : 1
-    const descent = effect.style === 'slide' ? 48 : 0
+    const scale = animation ? 1 : effect.style === 'pop' ? 1.1 : effect.style === 'pulse' ? 1.09 : 1
+    const descent = !animation && effect.style === 'slide' ? 48 : 0
     const halfWidth = Math.max(Math.max(...rows.map(lineWidth)) * effect.size / 2 + effect.size * 0.06,
       effect.shape === 'badge' || effect.shape === 'lower-third' ? plateWidth / 2 + 2 : 0) * scale
     const halfHeight = plateHeight / 2 * scale
@@ -65,6 +85,7 @@ export function reviewProject(project: Project, from = 0, to = projectDuration(p
         bottom: y + (Math.max(0, ...ys) + stroke) * scale + descent,
       }
     }
+    if (animation) box = animationEnvelope(animation, box, x, y, width, height)
     if (box.left < width * .05 || box.right > width * .95 || box.top < height * .05 || box.bottom > height * .95) {
       issues.push({ time: within(effect.start), effectId: effect.id, category: '版面', text: `图层可能贴边或出画「${effect.text.slice(0, 36)}」` })
     }

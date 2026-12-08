@@ -1,5 +1,6 @@
 import { canvasSize, clamp, type DrawPoint, type Effect, type Project, type Transcript } from './project'
 import { titleFonts } from './typefaces'
+import { sampleAnimation } from './animation'
 
 function escapeXml(text: string) {
   return text.replace(/[\u0000-\u001f\ufffe\uffff]/gu, ' ').replace(/[&<>"']/g, (char) =>
@@ -70,8 +71,16 @@ const stickers = {
 } as const
 
 function renderEffect(effect: Effect, age: number, width: number, height: number) {
-  const m = motion(effect, age)
-  const transform = `opacity="${m.opacity}" transform="translate(${effect.x * width} ${effect.y * height + m.dy}) scale(${m.scale})"`
+  const animation = effect.animation && sampleAnimation(effect.animation, age / effect.duration)
+  let transform: string
+  if (animation) {
+    const { x, y, rotation, scale, opacity } = animation
+    if (opacity === 0) return ''
+    transform = `opacity="${opacity}" transform="translate(${(effect.x + x) * width} ${(effect.y + y) * height}) rotate(${rotation}) scale(${scale})"`
+  } else {
+    const m = motion(effect, age)
+    transform = `opacity="${m.opacity}" transform="translate(${effect.x * width} ${effect.y * height + m.dy}) scale(${m.scale})"`
+  }
   if (effect.shape === 'drawing') {
     return `<g ${transform}><polyline points="${drawPath(effect.points ?? [], width, height)}" fill="none" stroke="${effect.color}" stroke-width="${effect.size * 0.12}" stroke-linecap="round" stroke-linejoin="round"/></g>`
   }

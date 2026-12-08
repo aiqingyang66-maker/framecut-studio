@@ -73,6 +73,14 @@ button.primary:not(:disabled):hover { background: #c1afff; color: #120a2a; borde
 .property-row input[type="color"] { padding: 3px; }
 .property-details summary { cursor: pointer; color: var(--muted); padding: 4px 0; }
 .property-details .property-row { margin-top: 6px; }
+.animation-source { min-width: 0; color: #bdb9cb; }
+.animation-source summary { cursor: pointer; }
+.animation-source label { display: grid; gap: 5px; margin: 5px 0; }
+.animation-source textarea {
+  width: 100%; resize: vertical; border: 1px solid var(--border); border-radius: 4px;
+  padding: 6px; color: inherit; background: #171520; font: 11px/1.4 Consolas, monospace;
+}
+.animation-source p { margin: 5px 0; color: #ff9f9f; overflow-wrap: anywhere; }
 .switch-input { justify-self: end; }
 .property-actions { display: flex; gap: 6px; justify-content: flex-end; }
 .property-actions .btn { height: 26px; padding-inline: 6px; }

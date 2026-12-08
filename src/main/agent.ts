@@ -18,8 +18,9 @@ const descriptions = {
   delete_clip: '从主轨移除视频片段。',
   move_clip: '将视频片段前移或后移一个位置。',
   trim_dialogue_gaps: '按片段台词时间压缩句段之间的空档，跳过与花字或音效重叠的剪口。id 为目标片段，minimumGap 和 keepGap 为成片秒数，默认 1.2 和 0.4。此工具不分析音量或识别静音。',
-  add_effect: '添加可编辑包装图层。start/duration 是成片秒数，x/y 为 0.05~0.95 的画面坐标（原点左上）。形状 text 花字、badge 卡片、arrow 箭头、lower-third 人名条、sticker 贴纸（star、heart 或 question）、drawing 自由画（points 中 x/y 为相对图层中心的归一化偏移 −0.5~0.5）。',
-  edit_effect: '按效果图层 ID 修改参数。只传需要修改的字段。',
+  add_effect: '添加可编辑包装图层。start/duration 是成片秒数，x/y 为 0.05~0.95 的画面坐标（原点左上）。形状 text 花字、badge 卡片、arrow 箭头、lower-third 人名条、sticker 贴纸（star、heart 或 question）、drawing 自由画（points 中 x/y 为相对图层中心的归一化偏移 −0.5~0.5）。'
+    + '可选 animation 为版本 1 JSON 关键帧动画。传 2～32 帧，at 严格递增且首尾为 0 和 1。',
+  edit_effect: '按效果图层 ID 修改参数。只传需要修改的字段。animation 可替换完整的关键帧动画，也可传 null 恢复图层内置动效。',
   delete_effect: '删除包装图层。',
   add_sound: '按成片时间加音效。ding 轻提示、whoosh 穿梭、hit 低音强调。音量 0~1。',
   edit_sound: '按音效图层 ID 修改参数。只传需要修改的字段。',
