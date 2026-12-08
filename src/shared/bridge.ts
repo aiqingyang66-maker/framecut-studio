@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { GeneratedFile, GenerationOperation, GenerationProgress, GenerationReference, GenerationRequest, ReferenceKind } from './generation'
 import { type Asset, type Project, type Transcript } from './project'
 import type { ReviewResult } from './review'
 
@@ -8,6 +9,7 @@ export const settingsSchema = z.object({
   model: z.string().trim().max(200),
   claudeModel: z.string().trim().max(200).regex(/^(?:[a-zA-Z0-9][a-zA-Z0-9_.:/-]*)?$/, 'Claude 模型名格式不正确').default(''),
   allowFrames: z.boolean(),
+  allowVideo: z.boolean().default(false),
   transcriptionProvider: z.enum(['auto', 'sensevoice', 'whisper-cpp']).default('auto'),
   whisperExe: z.string().trim().max(2048),
   whisperModel: z.string().trim().max(2048),
@@ -15,10 +17,14 @@ export const settingsSchema = z.object({
 export type Settings = z.infer<typeof settingsSchema>
 export const defaultSettings: Settings = {
   modelProvider: 'openai', apiBase: '', model: '', claudeModel: '',
-  allowFrames: false, transcriptionProvider: 'auto', whisperExe: '', whisperModel: '',
+  allowFrames: false, allowVideo: false, transcriptionProvider: 'auto', whisperExe: '', whisperModel: '',
 }
 export const isModelConfigured = (settings: Settings) =>
   settings.modelProvider === 'claude-code' || Boolean(settings.apiBase && settings.model)
+export function supportsGeminiVideo(settings: Settings) {
+  return settings.modelProvider === 'openai' && /^gemini-[a-z0-9][a-z0-9.-]*$/i.test(settings.model) &&
+    /^https:\/\/generativelanguage\.googleapis\.com\/v1beta\/openai\/?$/i.test(settings.apiBase)
+}
 export function transcriptionProvider(settings: Settings) {
   if (settings.transcriptionProvider !== 'auto') return settings.transcriptionProvider
   return settings.whisperExe && settings.whisperModel ? 'whisper-cpp' : 'sensevoice'
@@ -32,6 +38,7 @@ export const aiContextSchema = z.object({
   prompt: z.string().trim().min(1).max(8000),
   time: z.number().min(0).max(86400),
   selection: selectionSchema.nullable(),
+  includeSelectedVideo: z.boolean().optional(),
   history: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().max(8000) })).max(8),
 })
 export type AiContext = z.infer<typeof aiContextSchema>
@@ -45,6 +52,14 @@ export type ClipAnalysis = {
 export const qualityReviewKind = z.enum(['beats', 'faces', 'model-subtitles'])
 export type QualityReviewKind = z.infer<typeof qualityReviewKind>
 export type Bridge = {
+  generationSettings: () => Promise<{ enabled: boolean; base: string; hasKey: boolean }>
+  saveGenerationSettings: (config: { enabled: boolean; base: string }, key: string, clear: boolean) => Promise<void>
+  generationCapabilities: () => Promise<GenerationOperation[]>
+  pickGenerationReference: (kind: ReferenceKind) => Promise<GenerationReference | null>
+  startGeneration: (request: GenerationRequest) => Promise<{ file: GeneratedFile; asset?: Asset; importError?: string }>
+  cancelGeneration: () => Promise<void>
+  saveGeneratedFile: (id: string) => Promise<string | null>
+  onGenerationProgress: (listener: (progress: GenerationProgress) => void) => () => void
   importVideos: () => Promise<{ assets: Asset[]; errors: string[] }>
   relink: (asset: Asset) => Promise<Asset | null>
   proxy: (id: string) => Promise<void>

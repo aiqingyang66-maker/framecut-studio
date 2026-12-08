@@ -4,7 +4,7 @@ import {
   ArrowDownToLine, Captions, Check, ChevronDown, CircleAlert, ClipboardCheck, FilePlus2, Film, FolderOpen,
   Link, Mic, Pencil, Plus, Save, Send, Settings2, Sparkles, Square, Volume2,
 } from 'lucide-react'
-import { isModelConfigured, type Bridge, type Selection } from '../shared/bridge'
+import { isModelConfigured, supportsGeminiVideo, type Bridge, type Selection } from '../shared/bridge'
 import { defaultAnimation } from '../shared/animation'
 import {
   applyCommand, clamp, clipAt, clipLayout, frame, fps, freshProject, projectDuration, readProject,
@@ -12,6 +12,7 @@ import {
 } from '../shared/project'
 import { Inspector } from './Inspector'
 import { EdigentIcon } from './EdigentIcon'
+import { Generation, type GenerationPage } from './Generation'
 import { Preview } from './Preview'
 import { QualityReview, type ReviewMode } from './QualityReview'
 import { Settings } from './Settings'
@@ -56,8 +57,11 @@ function App() {
   const [jobStatus, setJobStatus] = useState('')
   const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null)
   const [showSettings, setShowSettings] = useState(false)
+  const [generationPage, setGenerationPage] = useState<GenerationPage | null>(null)
   const [review, setReview] = useState<Review | null>(null)
   const [configured, setConfigured] = useState(false)
+  const [canSendVideo, setCanSendVideo] = useState(false)
+  const [attachVideo, setAttachVideo] = useState<string>()
   const [prompt, setPrompt] = useState('')
   const [chat, setChat] = useState<Chat[]>([])
   const [proxies, setProxies] = useState<Record<string, number>>({})
@@ -68,6 +72,7 @@ function App() {
   const selectedAsset = project.assets.find((asset) => asset.id === assetId)
   const foundAssets = useMemo(() => searchAssets(project.assets, assetQuery), [project.assets, assetQuery])
   const clip = selection?.track === 'video' && project.clips.some((item) => item.id === selection.id) ? selection : null
+  useEffect(() => setAttachVideo(undefined), [clip?.id])
 
   useEffect(() => api.onEvent((event) => setJobStatus(event.type === 'ai' ? event.message : `正在导出 · ${Math.round(event.progress * 100)}%`)), [])
   useEffect(() => {
@@ -83,7 +88,8 @@ function App() {
   }, [notice])
   const refreshSettings = () => void api.settings().then((settings) => {
     setConfigured(isModelConfigured(settings))
-  }).catch(() => setConfigured(false))
+    setCanSendVideo(settings.hasKey && settings.allowVideo && supportsGeminiVideo(settings))
+  }).catch(() => { setConfigured(false); setCanSendVideo(false) })
   useEffect(refreshSettings, [])
 
   const seek = useCallback((next: number) => {
@@ -337,13 +343,15 @@ function App() {
     if (active.current || !prompt.trim()) return
     if (!configured) { setShowSettings(true); return }
     const text = prompt.trim()
+    const includeSelectedVideo = Boolean(canSendVideo && clip && attachVideo === clip.id)
     setPlaying(false)
     setPrompt('')
+    setAttachVideo(undefined)
     setChat((old) => [...old, { role: 'user', content: text }])
     const recent = chat.flatMap(({ role, content }) => role === 'error' ? [] : [{ role, content: content.slice(0, 8000) }]).slice(-8)
     playCue('start')
     void run('ai', '正在发起 AI 任务…', async () => {
-      const result = await api.chat(project, { prompt: text, history: recent, selection, time })
+      const result = await api.chat(project, { prompt: text, history: recent, selection, time, includeSelectedVideo })
       if (result.edits) commit(result.project)
       setChat((old) => [...old, { role: 'assistant', content: result.reply }])
       playCue(result.edits ? 'done' : 'reply')
@@ -352,7 +360,7 @@ function App() {
 
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
-      if (showSettings || review || document.activeElement?.matches('input,textarea,select,[contenteditable]')) return
+      if (showSettings || generationPage || review || document.activeElement?.matches('input,textarea,select,[contenteditable]')) return
       if (event.key === 'Escape' && drawing) setDrawing(false)
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); save(event.shiftKey) }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') { event.preventDefault(); historyStep(event.shiftKey) }
@@ -398,6 +406,9 @@ function App() {
           <header className="panel-bar"><span><Film size={15}/> 素材库</span><ChevronDown size={14}/></header>
           <div className="media-tools">
             <button className="btn import-btn" disabled={Boolean(busy)} onClick={importVideo}><Plus size={16}/> 导入视频</button>
+            <button className="btn" disabled={Boolean(busy)} onClick={() => { setPlaying(false); setGenerationPage('create') }}>
+              <Sparkles size={15}/> AI 生成
+            </button>
             {project.assets.length > 0 && <input className="asset-search" type="search" aria-label="搜索素材"
               value={assetQuery} maxLength={200} onChange={(event) => setAssetQuery(event.target.value)} placeholder="搜索文件名或台词"/>}
           </div>
@@ -465,6 +476,11 @@ function App() {
         <form className="composer" onSubmit={submit}>
           <textarea value={prompt} maxLength={8000} onChange={(e) => setPrompt(e.target.value)} placeholder="描述你想要的剪辑效果…"
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() } }}/>
+          {canSendVideo && clip && <label className="video-attachment">
+            <input type="checkbox" checked={attachVideo === clip.id} disabled={Boolean(busy)}
+              onChange={(e) => setAttachVideo(e.target.checked ? clip.id : undefined)}/>
+            发给 Gemini：选中片段前 20 秒（含原声）
+          </label>}
           <div className="composer-footer"><span>Enter 发送</span>{busy === 'ai'
             ? <button type="button" className="submit-btn" title="停止 AI 任务" onClick={() => {
               playCue('stop')
@@ -508,7 +524,12 @@ function App() {
       else setSelection(issue.clipId ? { track: 'video', id: issue.clipId } : null)
       setReview(null)
     }}/>}
-    {showSettings && <Settings api={api} onClose={() => setShowSettings(false)} onSaved={() => {
+    {generationPage && <Generation api={api} initialPage={generationPage} onClose={() => setGenerationPage(null)} onImport={(asset) => {
+      commit({ ...project, assets: [...project.assets, asset] }); setAssetId(asset.id); setAssetQuery('')
+    }}/>}
+    {showSettings && <Settings api={api} onClose={() => setShowSettings(false)} onOpenGeneration={() => {
+      setShowSettings(false); setPlaying(false); setGenerationPage('connection')
+    }} onSaved={() => {
       setShowSettings(false); refreshSettings(); setNotice({ text: '设置已保存' })
     }}/>}
   </main>

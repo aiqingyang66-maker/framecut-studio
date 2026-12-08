@@ -1,8 +1,21 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { Bridge, UiEvent } from '../shared/bridge'
+import type { GenerationProgress } from '../shared/generation'
 
 const call = <T>(name: string, ...args: unknown[]): Promise<T> => ipcRenderer.invoke(`editor:${name}`, ...args)
 const bridge: Bridge = {
+  generationSettings: () => call('generation-settings'),
+  saveGenerationSettings: (config, key, clear) => call('generation-save-settings', config, key, clear),
+  generationCapabilities: () => call('generation-capabilities'),
+  pickGenerationReference: (kind) => call('generation-pick', kind),
+  startGeneration: (request) => call('generation-start', request),
+  cancelGeneration: () => call('generation-cancel'),
+  saveGeneratedFile: (id) => call('generation-save-result', id),
+  onGenerationProgress: (listener) => {
+    const wrapped = (_event: IpcRendererEvent, progress: GenerationProgress) => listener(progress)
+    ipcRenderer.on('editor:generation-progress', wrapped)
+    return () => ipcRenderer.off('editor:generation-progress', wrapped)
+  },
   importVideos: () => call('import'),
   relink: (asset) => call('relink', asset),
   proxy: (id) => call('proxy', id),

@@ -5,11 +5,13 @@ import { tmpdir } from 'node:os'
 import { basename, extname, isAbsolute, join, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { z } from 'zod'
-import { aiContextSchema, defaultSettings, qualityReviewKind, settingsSchema, transcriptionProvider, type Settings, type UiEvent } from '../shared/bridge'
+import { aiContextSchema, defaultSettings, qualityReviewKind, settingsSchema, supportsGeminiVideo, transcriptionProvider, type Settings, type UiEvent } from '../shared/bridge'
 import { assetSchema, clipLayout, parseSubtitles, readProject, type Asset, type Project } from '../shared/project'
 import { faceReviewDataSchema, reviewFaceObstructions } from '../shared/face-review'
 import { runAgent } from './agent'
 import { analyzeBeatReference } from './beat-analysis'
+import { registerGenerationHandlers } from './generation-ipc'
+import { prepareGeminiVideo, understandGeminiVideo } from './gemini-video'
 import { createModel, modelEndpoint, testModelConnection } from './model'
 import { reviewSubtitlesWithModel } from './subtitle-review'
 import { hasSenseVoice, transcribeSenseVoice } from './sensevoice'
@@ -148,6 +150,7 @@ async function serveMedia(request: Request) {
 }
 
 function registerHandlers() {
+  registerGenerationHandlers(handle, () => window, remember)
   handle('import', async () => {
     const files = await openFile({ properties: ['openFile', 'multiSelections'], filters: [videoFilter] })
     const assets: Asset[] = []
@@ -335,9 +338,27 @@ function registerHandlers() {
     const project = readProject(value)
     const context = aiContextSchema.parse(ctx)
     const config = await loadConfig()
+    const key = getApiKey(config.settings, config)
+    let videoEvidence: Parameters<typeof runAgent>[0]['videoEvidence']
+    if (context.includeSelectedVideo) {
+      if (!config.settings.allowVideo || !supportsGeminiVideo(config.settings) || !key) {
+        throw new Error('请配置 Gemini API 密钥并开启选中片段的发送权限')
+      }
+      const clip = context.selection?.track === 'video' && clipLayout(project).find((item) => item.id === context.selection?.id)
+      if (!clip) throw new Error('请选中要发送的视频片段')
+      const path = registered(clip.assetId)
+      if (!project.assets.some((asset) => asset.id === clip.assetId && asset.path === path)) {
+        throw new Error('素材已失效，请重新链接')
+      }
+      event({ type: 'ai', message: '正在准备选中片段…' })
+      const { video, seconds } = await prepareGeminiVideo(path, clip, signal)
+      event({ type: 'ai', message: 'Gemini 正在分析视频和声音…' })
+      const observations = await understandGeminiVideo(config.settings, key, video, context.prompt, signal)
+      videoEvidence = { observations, timelineStart: clip.start, sourceSeconds: seconds, speed: clip.speed }
+    }
     return runAgent({
       project, context, settings: config.settings,
-      key: getApiKey(config.settings, config),
+      key, videoEvidence,
       signal,
       analyze: (working, id) => analyzeClip(working, id, signal),
       frame: async (path, time, frameSignal) => {

@@ -1,13 +1,13 @@
-import { isModelConfigured, transcriptionProvider, type Settings } from './bridge'
+import { isModelConfigured, supportsGeminiVideo, transcriptionProvider, type Settings } from './bridge'
 
-type Implementation = 'editor' | 'partial' | 'model' | 'frames' | 'transcription'
+type Implementation = 'editor' | 'partial' | 'model' | 'frames' | 'transcription' | 'generation' | 'video-analysis'
 type Capability = readonly [name: string, implementation?: Implementation, detail?: string]
 
 export const capabilityGroups = [
   { title: '感知理解', capabilities: [
     ['语音识别', 'transcription'], ['逐字对时间'],
     ['台词理解', 'model', '读取导入或转录的台词'], ['画面理解', 'frames', '按时间点提取画面'],
-    ['视频理解', 'frames', '分析选区或参考素材的多帧画面和台词'], ['镜头切分', 'editor', 'FFmpeg 检测镜头突变并切分'],
+    ['视频理解', 'video-analysis'], ['镜头切分', 'editor', 'FFmpeg 检测镜头突变并切分'],
     ['画面质量检查', 'partial', '本地检测黑场和静止画面'], ['认人（人脸）'], ['说话人识别'],
     ['音乐听感'], ['人物跟踪'],
   ] },
@@ -18,8 +18,8 @@ export const capabilityGroups = [
     ['音效检索'], ['图片检索'], ['视频素材检索'], ['配乐检索'], ['资料检索'],
   ] },
   { title: 'AI 生成', capabilities: [
-    ['视频生成'], ['图像生成和编辑'], ['语音合成与声音克隆'], ['音乐生成'], ['音效生成'],
-    ['数字人与口型同步'], ['3D 生成'],
+    ['视频生成', 'generation'], ['图像生成和编辑', 'generation'], ['语音合成与声音克隆', 'generation'],
+    ['音乐生成', 'generation'], ['音效生成', 'generation'], ['数字人与口型同步', 'generation'], ['3D 生成', 'generation'],
   ] },
   { title: '素材处理', capabilities: [
     ['剪辑、变速、转场', 'partial', '剪辑、变速可用 · 转场待接入'],
@@ -40,12 +40,12 @@ export const capabilityGroups = [
 ] as const satisfies readonly { title: string; capabilities: readonly Capability[] }[]
 
 type ConfiguredCapability = {
-  status: '可用' | '部分可用' | '已配置' | '需配置' | '需开启' | '待接入'
+  status: '可用' | '部分可用' | '已配置' | '需配置' | '需开启' | '需检测' | '待接入'
   detail: string
   configurable?: boolean
 }
 
-export function capabilityStatus(capability: Capability, settings: Settings, hasSenseVoice: boolean): ConfiguredCapability {
+export function capabilityStatus(capability: Capability, settings: Settings, hasSenseVoice: boolean, generationEnabled = false): ConfiguredCapability {
   const [, implementation, detail = ''] = capability
   const hasModel = isModelConfigured(settings)
   const claude = settings.modelProvider === 'claude-code'
@@ -73,6 +73,18 @@ export function capabilityStatus(capability: Capability, settings: Settings, has
         detail: hasModel ? `${settings.model} · ${detail}` : `${detail} · 需要支持图片输入的模型`,
         configurable: true,
       }
+    case 'video-analysis':
+      if (supportsGeminiVideo(settings) && settings.allowVideo) {
+        return { status: '已配置', detail: 'Gemini 视频输入 · 可附上选中片段的前 20 秒', configurable: true }
+      }
+      return {
+        status: !hasModel || claude ? '需配置' : settings.allowFrames ? '已配置' : '需开启',
+        detail: '支持图片输入的兼容模型可读取参考素材的多帧画面与台词', configurable: true,
+      }
+    case 'generation':
+      return generationEnabled
+        ? { status: '需检测', detail: '服务已启用，可在生成窗口查询支持的类型', configurable: true }
+        : { status: '需配置', detail: '需要兼容 FrameCut Generation API v1 的生成服务', configurable: true }
     default:
       return { status: '待接入', detail }
   }

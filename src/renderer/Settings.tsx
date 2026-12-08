@@ -1,12 +1,15 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Bot, Check, FolderOpen, Plug, Settings2, X } from 'lucide-react'
-import { defaultSettings, isModelConfigured, transcriptionProvider, type Settings as Config, type Bridge } from '../shared/bridge'
+import { defaultSettings, isModelConfigured, supportsGeminiVideo, transcriptionProvider, type Settings as Config, type Bridge } from '../shared/bridge'
 import { capabilityGroups, capabilityStatus } from '../shared/capabilities'
 
-export function Settings({ api, onClose, onSaved }: { api: Bridge; onClose: () => void; onSaved: () => void }) {
+export function Settings({ api, onClose, onSaved, onOpenGeneration }: {
+  api: Bridge; onClose: () => void; onSaved: () => void; onOpenGeneration: () => void;
+}) {
   const [data, setData] = useState<Config>(defaultSettings)
   const [hasKey, setHasKey] = useState(false)
   const [hasSenseVoice, setHasSenseVoice] = useState(false)
+  const [generationEnabled, setGenerationEnabled] = useState(false)
   const [key, setKey] = useState('')
   const [clear, setClear] = useState(false)
   const [error, setError] = useState('')
@@ -26,6 +29,9 @@ export function Settings({ api, onClose, onSaved }: { api: Bridge; onClose: () =
       setData(settings)
     })
       .catch((error: Error) => setError(error.message)).finally(() => setSaving(false))
+  }, [api])
+  useEffect(() => {
+    void api.generationSettings().then(({ enabled }) => setGenerationEnabled(enabled)).catch(() => {})
   }, [api])
   async function save(event: FormEvent) {
     event.preventDefault()
@@ -71,19 +77,21 @@ export function Settings({ api, onClose, onSaved }: { api: Bridge; onClose: () =
       <nav className="settings-nav" aria-label="设置分类">
         <button type="button" className="btn" aria-pressed={page === 'capabilities'} onClick={() => setPage('capabilities')}>AI 能力</button>
         <button type="button" className="btn" aria-pressed={page === 'model'} onClick={() => setPage('model')}>模型接入</button>
+        <button type="button" className="btn" disabled={saving || checking} onClick={onOpenGeneration}>生成接入</button>
       </nav>
       {page === 'capabilities' ? <div className="capability-groups">
         {capabilityGroups.map(({ title, capabilities }) => <table className="capability-table" key={title}>
           <caption>{title}</caption>
           <thead><tr><th scope="col">能力</th><th scope="col">状态</th><th scope="col">模型与功能</th></tr></thead>
           <tbody>{capabilities.map((capability) => {
-            const { status, detail, configurable } = capabilityStatus(capability, data, hasSenseVoice)
+            const { status, detail, configurable } = capabilityStatus(capability, data, hasSenseVoice, generationEnabled)
             return <tr key={capability[0]}>
               <th scope="row">{capability[0]}</th>
               <td><span className="capability-state" data-status={status}>{status}</span></td>
               <td><div className="capability-detail">
                 <span>{detail}</span>
-                {configurable && <button type="button" className="btn" onClick={() => setPage('model')}>配置</button>}
+                {configurable && <button type="button" className="btn"
+                  onClick={capability[1] === 'generation' ? onOpenGeneration : () => setPage('model')}>配置</button>}
               </div></td>
             </tr>
           })}</tbody>
@@ -103,6 +111,10 @@ export function Settings({ api, onClose, onSaved }: { api: Bridge; onClose: () =
       {hasKey && <label className="modal-check"><input type="checkbox" checked={clear} onChange={(e) => { setClear(e.target.checked); setPassed(false); setError('') }}/> 清除已保存的密钥</label>}
       <label className="modal-check"><input type="checkbox" checked={data.allowFrames} onChange={(e) => change('allowFrames', e.target.checked)}/>
         允许将相关视频截图发送给模型</label>
+      {supportsGeminiVideo(data) && <label className="modal-check">
+        <input type="checkbox" checked={data.allowVideo} onChange={(e) => change('allowVideo', e.target.checked)}/>
+        允许在对话中手动附上选中视频的前 20 秒（含原声）
+      </label>}
       </> : <>
         <p className="review-help">使用本机已登录的原生 Claude Code。安装后把 claude 加入 PATH 并重启应用。当前此接口处理文字和剪辑工具。</p>
         <label><span>Claude 模型（选填）</span><input value={data.claudeModel} onChange={(e) => change('claudeModel', e.target.value)}
