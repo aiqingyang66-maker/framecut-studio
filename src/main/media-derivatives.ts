@@ -2,7 +2,7 @@ import { rename, rm } from 'node:fs/promises'
 import { dirname, extname, join } from 'node:path'
 import type { MediaDerivative } from '../shared/media-edit'
 import type { clipLayout } from '../shared/project'
-import { checkVideoPath, mediaTool } from './media'
+import { checkVideoPath, colorFilters, mediaTool } from './media'
 
 export async function writeDerivative(output: string, signal: AbortSignal, work: (partial: string) => Promise<void>) {
   const partial = join(dirname(output), `.framecut-${crypto.randomUUID()}${extname(output)}`)
@@ -35,6 +35,17 @@ export async function renderMediaDerivative(path: string, clip: ReturnType<typeo
   if (options.kind === 'interpolate') {
     // Supply look-ahead frames so the motion filter outputs the end of the selected range.
     filter = 'tpad=stop_mode=clone:stop_duration=0.25,minterpolate=fps=60:mi_mode=mci,scale=ceil(iw/2)*2:ceil(ih/2)*2'
+  } else if (options.kind === 'recipe') {
+    filter = [...options.recipe.steps.flatMap((step) => {
+      switch (step.op) {
+        case 'crop': {
+          const { x, y, width, height } = step.region
+          return [`crop=w='max(2,trunc(iw*${width}/2)*2)':h='max(2,trunc(ih*${height}/2)*2)':x='iw*${x}':y='ih*${y}'`]
+        }
+        case 'flip': return [step.axis === 'horizontal' ? 'hflip' : 'vflip']
+        case 'grade': return colorFilters(step)
+      }
+    }), 'scale=ceil(iw/2)*2:ceil(ih/2)*2'].join(',')
   } else {
     const { width, height } = await dimensions(path, signal)
     if (options.kind === 'upscale') {

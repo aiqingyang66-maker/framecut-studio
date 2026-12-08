@@ -463,12 +463,24 @@ function registerHandlers() {
       project, context, settings: config.settings,
       key, videoEvidence,
       signal,
-      analyze: (working, id) => analyzeClip(working, id, signal),
+      analyze: async (working, id) => {
+        try {
+          return await analyzeClip(working, id, signal)
+        } catch {
+          signal.throwIfAborted()
+          throw new Error('无法分析这个片段，请检查素材、片段时长和 FFmpeg')
+        }
+      },
       frame: async (path, time, frameSignal) => {
         if (!project.assets.some((asset) => asset.path === path && assetPaths.get(asset.id) === path)) {
           throw new Error('素材已失效，请重新链接')
         }
-        return grabFrame(path, time, frameSignal)
+        try {
+          return await grabFrame(path, time, frameSignal)
+        } catch {
+          frameSignal.throwIfAborted()
+          throw new Error('无法提取画面，请检查素材和 FFmpeg')
+        }
       },
       progress: (message) => event({ type: 'ai', message }),
     })

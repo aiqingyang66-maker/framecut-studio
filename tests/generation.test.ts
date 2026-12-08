@@ -119,7 +119,17 @@ test('生成协议：十种操作经本地服务提交、轮询、下载，各�
     } else {
       assert(asset)
       assert.equal(asset.hasAudio, operation !== 'image')
-      assert(Math.abs(asset.duration - (operation === 'image' ? 4 : 1.5)) <= .07)
+      assert(Math.abs(asset.duration - (operation === 'image' ? 4 : 1.5)) <= .07, `${operation}: ${asset.duration}s`)
+      if (operation === 'tts') {
+        assert.equal(asset.kind, 'audio')
+        const videoAsset = await importGeneratedMedia(paths.video, 'video/mp4', '样片', directory, signal)
+        assert(videoAsset)
+        const timeline = applyCommand({ ...freshProject(), assets: [videoAsset, asset] }, 'insert_clip', { assetId: videoAsset.id })
+        const project = applyCommand(timeline, 'add_asset_sound',
+          { assetId: asset.id, start: 0, volume: 1 })
+        assert.equal(readProject(JSON.parse(JSON.stringify(project))).sounds[0].assetId, asset.id)
+        continue
+      }
       const project = applyCommand({ ...freshProject(), assets: [asset] }, 'insert_clip', { assetId: asset.id })
       assert.equal(readProject(JSON.parse(JSON.stringify(project))).clips[0].assetId, asset.id)
     }

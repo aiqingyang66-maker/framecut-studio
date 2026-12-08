@@ -61,7 +61,7 @@ export async function runAgent(options: {
   const tools = [
     defineTool('read_timeline', '读取当前工程时间线、选中元素和轨道锁定状态。', z.object({})),
     defineTool('read_transcript', '按成片时间获取台词，可传 contains 筛选字面匹配。', readTranscript),
-    defineTool('search_assets', '按文件名或台词搜索工程中的素材，返回匹配字幕的原素材时间。', assetQuery),
+    defineTool('search_assets', '按文件名、台词、场记、人物或节目搜索工程素材，返回匹配字幕的原素材时间。', assetQuery),
     defineTool('review_layout', '检查指定成片时间范围的花字贴边、包装遮挡和字幕时段重叠、截断。版面结果基于几何估算。', reviewRange),
     ...Object.entries(descriptions).map(([name, description]) => defineTool(name, description, commands[name as AgentEdit])),
   ]
@@ -107,10 +107,10 @@ export async function runAgent(options: {
           content = { matches: matches.slice(0, 100), truncated: matches.length > 100, timing: '句段范围，非逐字对齐' }
         } else if (name === 'search_assets') {
           const { query } = assetQuery.parse(input)
-          const matches = searchAssets(project.assets, query)
+          const matches = searchAssets(project.assets, query, project.catalog)
           content = {
             matches: matches.slice(0, 30).map(({ asset, match }) => ({
-              id: asset.id, name: asset.name, duration: asset.duration,
+              id: asset.id, name: asset.name, duration: asset.duration, kind: asset.kind ?? 'video',
               match: match && { ...match, text: match.text.slice(0, 300) },
             })),
             truncated: matches.length > 30,
@@ -139,6 +139,7 @@ export async function runAgent(options: {
           const { from, to, samples, assetId } = readSequence.parse(input)
           const reference = project.assets.find((asset) => asset.id === assetId)
           if (assetId && !reference) throw new Error('找不到参考视频')
+          if (reference?.kind === 'audio') throw new Error('参考素材没有视频画面')
           const end = Math.min(to, reference?.duration ?? projectDuration(project))
           if (end <= from) throw new Error('所选区间内没有视频')
           const count = Math.min(samples, imageLimit - images)

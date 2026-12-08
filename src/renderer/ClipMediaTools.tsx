@@ -1,7 +1,10 @@
 import { useRef, useState, type PointerEvent } from 'react'
-import { derivativeLabel, type MediaDerivative, type RepairRegion } from '../shared/media-edit'
+import { derivativeLabel, mediaRecipeSchema, type MediaDerivative, type RepairRegion } from '../shared/media-edit'
 
 const initial: RepairRegion = { x: .25, y: .25, width: .5, height: .5 }
+const exampleRecipe = JSON.stringify({ version: 1, steps: [
+  { op: 'crop', region: initial }, { op: 'flip', axis: 'horizontal' }, { op: 'grade', saturation: 0 },
+] }, null, 2)
 
 export function ClipMediaTools({ hasAudio, beatCuts, separateStems, openRepairFrame, processClip }: {
   hasAudio: boolean
@@ -12,6 +15,8 @@ export function ClipMediaTools({ hasAudio, beatCuts, separateStems, openRepairFr
 }) {
   const [image, setImage] = useState('')
   const [region, setRegion] = useState(initial)
+  const [recipe, setRecipe] = useState(exampleRecipe)
+  const [recipeError, setRecipeError] = useState('')
   const gesture = useRef<{ x: number; y: number } | null>(null)
   const point = (event: PointerEvent<HTMLDivElement>) => {
     const bounds = event.currentTarget.getBoundingClientRect()
@@ -51,6 +56,19 @@ export function ClipMediaTools({ hasAudio, beatCuts, separateStems, openRepairFr
         <button className="btn" disabled={region.width < .01 || region.height < .01}
           onClick={() => processClip({ kind: 'repair', region })}>修复选定区域并保存</button>
       </>}
+      <details className="animation-source">
+        <summary>JSON 素材处理</summary>
+        <label>依次裁剪、翻转、调色<textarea rows={7} maxLength={4000} spellCheck={false}
+          value={recipe} onChange={(event) => { setRecipe(event.target.value); setRecipeError('') }}/></label>
+        {recipeError && <p role="alert">{recipeError}</p>}
+        <button className="btn" onClick={() => {
+          try {
+            processClip({ kind: 'recipe', recipe: mediaRecipeSchema.parse(JSON.parse(recipe)) })
+          } catch {
+            setRecipeError('请输入版本 1 JSON，包含 1–8 个 crop、flip 或 grade 步骤。')
+          }
+        }}>处理并保存为新素材</button>
+      </details>
     </div>
   </details>
 }

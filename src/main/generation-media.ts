@@ -1,11 +1,16 @@
 import { join } from 'node:path'
 import type { GenerationMime } from '../shared/generation'
-import { inspectMedia, mediaTool } from './media'
+import { inspectAudio, inspectMedia, mediaTool } from './media'
 
 export async function importGeneratedMedia(
   path: string, mime: GenerationMime, name: string, directory: string, signal: AbortSignal,
 ) {
   if (mime === 'model/gltf-binary') return undefined
+  if (mime === 'audio/wav' || mime === 'audio/mpeg') {
+    const asset = await inspectAudio(path)
+    signal.throwIfAborted()
+    return { ...asset, name }
+  }
   let video = path
   if (mime === 'video/mp4') {
     const { stdout } = await mediaTool('ffprobe', [
@@ -22,13 +27,9 @@ export async function importGeneratedMedia(
     }
   } else {
     video = join(directory, 'editable.mp4')
-    const still = mime.startsWith('image/')
-    const source = still ? [
+    const source = [
       '-loop', '1', '-framerate', '30', '-protocol_whitelist', 'file', '-i', path, '-t', '4', '-an',
       '-vf', 'scale=1280:1280:force_original_aspect_ratio=decrease:force_divisible_by=2',
-    ] : [
-      '-f', 'lavfi', '-i', 'color=c=black:s=640x360:r=30', '-protocol_whitelist', 'file', '-i', path,
-      '-map', '0:v:0', '-map', '1:a:0', '-shortest', '-c:a', 'aac', '-b:a', '192k', '-ac', '2',
     ]
     await mediaTool('ffmpeg', [
       '-v', 'error', '-nostdin', ...source, '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p',

@@ -6,7 +6,7 @@ import { titleFonts } from '../shared/typefaces'
 import { AnimationSource } from './AnimationSource'
 import { timecode } from './format'
 import { ClipMediaTools } from './ClipMediaTools'
-import type { MediaDerivative } from '../shared/media-edit'
+import { gradePresets, type MediaDerivative } from '../shared/media-edit'
 
 const animationFields = [
   { key: 'travel', label: '位移倍率', min: 0, max: 2 },
@@ -88,6 +88,10 @@ export function Inspector(props: {
       </div>
       <details className="property-details">
         <summary>调色</summary>
+        <div className="property-actions">
+          {Object.entries(gradePresets).map(([name, grade]) => <button key={name} className="btn"
+            onClick={() => command('edit_clip', { id: clip.id, ...grade })}>{name}</button>)}
+        </div>
         <NumberField label="亮度" value={clip.brightness ?? 1} min={0.5} max={1.5} step={0.05}
           update={(brightness) => command('edit_clip', { id: clip.id, brightness })}/>
         <NumberField label="对比度" value={clip.contrast ?? 1} min={0.5} max={1.5} step={0.05}

@@ -158,7 +158,7 @@ export async function makeSounds(directory: string) {
   }
 }
 
-function colorFilters(clip: Project['clips'][number]) {
+export function colorFilters(clip: Pick<Project['clips'][number], 'brightness' | 'contrast' | 'saturation'>) {
   const { brightness = 1, contrast = 1, saturation = 1 } = clip
   if (brightness === 1 && contrast === 1 && saturation === 1) return []
   const filters = ['format=gbrp']

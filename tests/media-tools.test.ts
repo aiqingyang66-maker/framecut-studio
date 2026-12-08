@@ -7,6 +7,7 @@ import { defaultSettings } from '../src/shared/bridge'
 import { applyCommand, clipLayout, freshProject } from '../src/shared/project'
 import { exportMovie, inspectMedia, mediaTool } from '../src/main/media'
 import { detectBeatCuts } from '../src/main/media-beats'
+import { derivativeSchema } from '../src/shared/media-edit'
 import { renderMediaDerivative } from '../src/main/media-derivatives'
 import { maskStillImage, separateClipStems } from '../src/main/media-models'
 
@@ -90,9 +91,16 @@ test('生成可读取的 2× 放大、60 FPS 补帧和指定区域修复视频',
     const upscale = join(work, '2x.mp4')
     const interpolate = join(work, '60fps.mp4')
     const repair = join(work, '区域修复.mp4')
+    const recipe = join(work, 'JSON.mp4')
     await ffmpeg('-f', 'lavfi', '-i', 'color=c=blue:s=160x90:d=1.5:r=20',
       '-vf', 'drawbox=x=30:y=20:w=32:h=24:color=yellow:t=fill', '-c:v', 'libx264', input)
     const [clip] = clipLayout(await projectWithClip(input))
+    const recipeOptions = derivativeSchema.parse({ kind: 'recipe', recipe: { version: 1, steps: [
+      { op: 'crop', region: { x: 0, y: 0, width: .5, height: .8 } },
+      { op: 'flip', axis: 'horizontal' }, { op: 'grade', saturation: 0 },
+    ] } })
+    assert.equal(derivativeSchema.safeParse({ kind: 'recipe', recipe: { version: 1, steps: [{ op: 'movie' }] } }).success, false)
+    await renderMediaDerivative(input, clip, recipeOptions, recipe, signal())
     await renderMediaDerivative(input, clip, { kind: 'upscale' }, upscale, signal())
     await renderMediaDerivative(input, clip, { kind: 'interpolate' }, interpolate, signal())
     await renderMediaDerivative(input, clip, { kind: 'repair', region: {
@@ -105,6 +113,9 @@ test('生成可读取的 2× 放大、60 FPS 补帧和指定区域修复视频',
     }
     assert.deepEqual(await info(upscale), { width: 320, height: 180, avg_frame_rate: '20/1', nb_frames: '30' })
     assert.deepEqual(await info(interpolate), { width: 160, height: 90, avg_frame_rate: '60/1', nb_frames: '90' })
+    assert.deepEqual(await info(recipe), { width: 80, height: 72, avg_frame_rate: '20/1', nb_frames: '30' })
+    const gray = await rgbPixel(recipe, '0.5', 39, 31)
+    assert(gray[0] > 150 && Math.max(...gray) - Math.min(...gray) < 8)
     assert((await rgbPixel(input, '0.5', 45, 31))[0] > 190)
     const [red, , blue] = await rgbPixel(repair, '0.5', 45, 31)
     assert(red < 20 && blue > 220, 'expected the yellow patch to be replaced with blue pixels')

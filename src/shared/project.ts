@@ -3,7 +3,7 @@ import { titleFonts, type TitleFont } from './typefaces'
 import { animationSchema } from './animation'
 import { assetRecordSchema, catalogSchema } from './asset-records'
 import { provenanceSchema } from './online'
-import { clipMediaProps } from './media-edit'
+import { clipMediaProps, gradeProps } from './media-edit'
 
 export const fps = 30
 export const frame = (seconds: number) => Math.round(seconds * fps) / fps
@@ -23,9 +23,7 @@ export const assetSchema = z.object({
 const clipProps = {
   from: seconds, to: seconds, speed: z.number().min(0.5).max(2),
   volume: z.number().min(0).max(1),
-  brightness: z.number().min(0.5).max(1.5).optional(),
-  contrast: z.number().min(0.5).max(1.5).optional(),
-  saturation: z.number().min(0).max(2).optional(),
+  ...gradeProps,
   startZoom: z.number().min(1).max(3).optional(),
   endZoom: z.number().min(1).max(3).optional(),
   startPanX: z.number().min(0).max(1).optional(),
