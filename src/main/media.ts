@@ -7,7 +7,7 @@ import { promisify } from 'node:util'
 import { Resvg } from '@resvg/resvg-js'
 import { overlaySvg } from '../shared/overlay'
 import { titleFonts } from '../shared/typefaces'
-import { canvasSize, clipLayout, clipZoom, cueLength, fps, frame, projectDuration, timelineTranscript, type Asset, type Project } from '../shared/project'
+import { canvasSize, clipLayout, clipCamera, cueLength, fps, frame, projectDuration, timelineTranscript, type Asset, type Project } from '../shared/project'
 import type { ClipAnalysis } from '../shared/bridge'
 
 const runFile = promisify(execFile)
@@ -189,12 +189,13 @@ export async function exportMovie(
         ...colorFilters(clip), `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`,
         'tpad=stop_mode=clone:stop_duration=1', `trim=end_frame=${clip.frames}`,
       ]
-      const startZoom = clipZoom(clip, 0)
-      const endZoom = clipZoom(clip, 1)
-      if (startZoom !== 1 || endZoom !== 1) {
+      const startCamera = clipCamera(clip, 0)
+      const endCamera = clipCamera(clip, 1)
+      if (startCamera.zoom !== 1 || endCamera.zoom !== 1) {
+        const interpolate = (key: keyof typeof startCamera) => `${startCamera[key]}+(${endCamera[key] - startCamera[key]})*on/${clip.frames}`
         // Scale up before zoompan's integer crop for smoother motion.
         video.push('scale=iw*2:ih*2:flags=bicubic',
-          `zoompan=z='${startZoom}+(${endZoom - startZoom})*on/${clip.frames}':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2':d=1:s=${width}x${height}:fps=${fps}`)
+          `zoompan=z='${interpolate('zoom')}':x='(iw-iw/zoom)*(${interpolate('x')})':y='(ih-ih/zoom)*(${interpolate('y')})':d=1:s=${width}x${height}:fps=${fps}`)
       }
       video.push('setsar=1', 'format=yuv420p')
       filters.push(`[${input}:v:0]${video.join(',')}[v${index}]`)

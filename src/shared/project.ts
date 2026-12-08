@@ -22,6 +22,10 @@ const clipProps = {
   saturation: z.number().min(0).max(2).optional(),
   startZoom: z.number().min(1).max(3).optional(),
   endZoom: z.number().min(1).max(3).optional(),
+  startPanX: z.number().min(0).max(1).optional(),
+  startPanY: z.number().min(0).max(1).optional(),
+  endPanX: z.number().min(0).max(1).optional(),
+  endPanY: z.number().min(0).max(1).optional(),
 }
 export const clipSchema = z.object({ id, assetId: id, ...clipProps })
   .refine(({ from, to, speed }) => to - from >= speed / fps - 1e-8)
@@ -141,18 +145,26 @@ const editableTrack: Record<CommandName, Track> = {
 
 type Clip = z.infer<typeof clipSchema>
 
-export function clipZoom(clip: Pick<Clip, 'startZoom' | 'endZoom'>, fraction: number) {
-  const start = clip.startZoom ?? 1
-  return start + ((clip.endZoom ?? 1) - start) * clamp(fraction, 0, 1)
+export function clipCamera(clip: Pick<Clip, 'startZoom' | 'endZoom' | 'startPanX' | 'endPanX' | 'startPanY' | 'endPanY'>, fraction: number) {
+  const progress = clamp(fraction, 0, 1)
+  const mix = (start: number, end: number) => start + (end - start) * progress
+  return {
+    zoom: mix(clip.startZoom ?? 1, clip.endZoom ?? 1),
+    x: mix(clip.startPanX ?? .5, clip.endPanX ?? .5),
+    y: mix(clip.startPanY ?? .5, clip.endPanY ?? .5),
+  }
 }
 
 function sliceClip(clip: Clip, from: number, to: number): Clip {
-  if (clip.startZoom === undefined && clip.endZoom === undefined) return { ...clip, from, to }
+  if ([clip.startZoom, clip.endZoom, clip.startPanX, clip.endPanX, clip.startPanY, clip.endPanY]
+    .every((value) => value === undefined)) return { ...clip, from, to }
   const span = clip.to - clip.from
+  const start = clipCamera(clip, (from - clip.from) / span)
+  const end = clipCamera(clip, (to - clip.from) / span)
   return {
     ...clip, from, to,
-    startZoom: clipZoom(clip, (from - clip.from) / span),
-    endZoom: clipZoom(clip, (to - clip.from) / span),
+    startZoom: start.zoom, startPanX: start.x, startPanY: start.y,
+    endZoom: end.zoom, endPanX: end.x, endPanY: end.y,
   }
 }
 

@@ -14,7 +14,7 @@ const analyzeInput = commands.split_clip.pick({ id: true })
 const descriptions = {
   split_clip: '按成片时间分割视频片段。id 为视频片段标识。',
   split_clip_at_scenes: '按多个成片时间批量分割同一个视频片段。可使用 analyze_clip 返回的 cuts。',
-  edit_clip: '编辑视频片段。from/to 是原素材秒数。speed 调整速度，volume 调整音量。brightness/contrast/saturation 默认 1，saturation 为 0 时是黑白。startZoom/endZoom 为镜头推拉起止倍率，默认 1。只传需要修改的字段。',
+  edit_clip: '编辑视频片段。from/to 是原素材秒数。speed 调整速度，volume 调整音量。brightness/contrast/saturation 默认 1，saturation 为 0 时是黑白。startZoom/endZoom 为镜头推拉起止倍率，默认 1。放大后 startPanX/startPanY 与 endPanX/endPanY 控制起止裁切位置，0 是左上，1 是右下，默认居中 0.5。只传需要修改的字段。',
   delete_clip: '从主轨移除视频片段。',
   move_clip: '将视频片段前移或后移一个位置。',
   trim_dialogue_gaps: '按片段台词时间压缩句段之间的空档，跳过与花字或音效重叠的剪口。id 为目标片段，minimumGap 和 keepGap 为成片秒数，默认 1.2 和 0.4。此工具不分析音量或识别静音。',

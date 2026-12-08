@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Clapperboard, Maximize, Pause, Play, Video } from 'lucide-react'
-import { canvasSize, clipAt, clipZoom, clamp, cueLength, fps, projectDuration, timelineTranscript, type DrawPoint, type Project } from '../shared/project'
+import { canvasSize, clipAt, clipCamera, clamp, cueLength, fps, projectDuration, timelineTranscript, type DrawPoint, type Project } from '../shared/project'
 import { overlaySvg } from '../shared/overlay'
 import { timecode } from './format'
 import { DrawingSurface } from './DrawingSurface'
@@ -67,7 +67,10 @@ export function Preview(props: {
   useEffect(() => () => { for (const element of players.current.values()) element.pause() }, [])
 
   const { width, height } = canvasSize(project)
-  const zoom = current ? clipZoom(current, Math.round((frameTime - current.start) * fps) / current.frames) : 1
+  const camera = current && clipCamera(current, Math.round((frameTime - current.start) * fps) / current.frames)
+  const transform = camera && camera.zoom !== 1
+    ? `translate(${(.5 - camera.x) * (camera.zoom - 1) * 100}%, ${(.5 - camera.y) * (camera.zoom - 1) * 100}%) scale(${camera.zoom})`
+    : undefined
   const grade = current
     ? `saturate(${current.saturation ?? 1}) contrast(${current.contrast ?? 1}) brightness(${current.brightness ?? 1})`
     : undefined
@@ -76,7 +79,7 @@ export function Preview(props: {
     <div className="preview-area">
       <div className={`screen ${width < height ? 'portrait' : ''}`} ref={screen} style={{ '--ratio': width / height } as React.CSSProperties}>
         {src && <div className="preview-video-mask"><video src={src} key={src} ref={video} playsInline preload="auto"
-          style={{ filter: grade, transform: zoom === 1 ? undefined : `scale(${zoom})` }}
+          style={{ filter: grade, transform }}
           onLoadedMetadata={ensureFrame} onCanPlay={ensureFrame} onError={() => setFailed(src)}/></div>}
         {current && <div className="preview-overlay" aria-hidden="true" dangerouslySetInnerHTML={{ __html: overlaySvg(project, captions, frameTime) }}/>}
         {!current && <div className="empty-screen"><div className="empty-icon"><Clapperboard size={30} strokeWidth={1.5}/></div>

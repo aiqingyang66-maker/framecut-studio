@@ -13,6 +13,11 @@ const animationFields = [
   { key: 'opacity', label: '不透明度', min: 0, max: 1 },
 ] as const
 
+const panFields = [
+  ['startPanX', '起点横向 %'], ['startPanY', '起点纵向 %'],
+  ['endPanX', '终点横向 %'], ['endPanY', '终点纵向 %'],
+] as const
+
 function NumberField({ label, value, update, min = 0, max, step = 0.01 }: {
   label: string; value: number; update: (value: number) => void; min?: number; max?: number; step?: number;
 }) {
@@ -70,11 +75,15 @@ export function Inspector(props: {
           update={(saturation) => command('edit_clip', { id: clip.id, saturation })}/>
       </details>
       <details className="property-details">
-        <summary>镜头推拉</summary>
+        <summary>镜头运动</summary>
         <NumberField label="起点缩放" value={clip.startZoom ?? 1} min={1} max={3} step={0.05}
           update={(startZoom) => command('edit_clip', { id: clip.id, startZoom })}/>
         <NumberField label="终点缩放" value={clip.endZoom ?? 1} min={1} max={3} step={0.05}
           update={(endZoom) => command('edit_clip', { id: clip.id, endZoom })}/>
+        {(clip.startZoom ?? 1) === 1 && (clip.endZoom ?? 1) === 1
+          ? <small>放大画面后可设置平移。</small>
+          : panFields.map(([key, label]) => <NumberField key={key} label={label} value={(clip[key] ?? .5) * 100} max={100} step={1}
+            update={(value) => command('edit_clip', { id: clip.id, [key]: value / 100 })}/>)}
       </details>
     </fieldset>}
     {effect && <fieldset disabled={props.busy || project.locked.includes('effects')} className="properties" key={effect.id}>

@@ -94,7 +94,7 @@ test('FFmpeg 检测黑场和突变，可对变速片段分割且不改变成片�
   }
 })
 
-test('调色与镜头推拉实际应用于导出帧，剪切后缩放连续', { timeout: 60_000 }, async () => {
+test('调色、镜头推拉和平移实际应用于导出帧，剪切后运动连续', { timeout: 60_000 }, async () => {
   const work = await mkdtemp(join(tmpdir(), 'framecut-grade-'))
   try {
     const source = join(work, 'source.mp4')
@@ -105,21 +105,25 @@ test('调色与镜头推拉实际应用于导出帧，剪切后缩放连续', { 
     const asset = await inspectMedia(source)
     let project = applyCommand({ ...freshProject(), assets: [asset] }, 'insert_clip', { assetId: asset.id })
     const id = project.clips[0].id
-    project = applyCommand(project, 'edit_clip', { id, saturation: 0, contrast: 1.1, brightness: .8, endZoom: 3 })
+    project = applyCommand(project, 'edit_clip', { id, saturation: 0, contrast: 1.1, brightness: .8, endZoom: 3, endPanX: .8 })
     project = applyCommand(project, 'split_clip', { id, time: .5 })
     assert.equal(project.clips[0].endZoom, 2)
     assert.equal(project.clips[1].startZoom, 2)
+    assert.equal(project.clips[0].endPanX, .65)
+    assert.equal(project.clips[1].startPanX, .65)
     assert.equal(project.clips[1].saturation, 0)
     await exportMovie(project, output, work, new AbortController().signal, () => {})
-    const pixel = async (at: string) => (await mediaTool('ffmpeg', ['-v', 'error', '-ss', at, '-i', output,
-      '-frames:v', '1', '-vf', 'scale=320:180,crop=2:2:80:90', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'])).stdout.subarray(0, 3)
+    const pixel = async (at: string, x = 80) => (await mediaTool('ffmpeg', ['-v', 'error', '-ss', at, '-i', output,
+      '-frames:v', '1', '-vf', `scale=320:180,crop=2:2:${x}:90`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'])).stdout.subarray(0, 3)
     const before = Array.from(await pixel('0.03'))
     const after = Array.from(await pixel('0.90'))
     assert.equal(before.length, 3)
     assert.equal(after.length, 3)
     assert(Math.max(...before) - Math.min(...before) < 6, before.toString())
     assert(Math.max(...after) - Math.min(...after) < 6, after.toString())
-    assert(after[0] > before[0] + 100, `zoom should bring the bright box into view: ${before}, ${after}`)
+    assert(after[0] > before[0] + 100, `camera should bring the bright box into view: ${before}, ${after}`)
+    const right = await pixel('0.90', 230)
+    assert(after[0] > right[0] + 100, 'pan should move the bright box out of the right side')
   } finally {
     await rm(work, { force: true, recursive: true })
   }
