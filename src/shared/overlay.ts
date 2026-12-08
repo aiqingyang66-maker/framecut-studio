@@ -1,4 +1,5 @@
 import { canvasSize, clamp, type DrawPoint, type Effect, type Project, type Transcript } from './project'
+import { titleFonts } from './typefaces'
 
 function escapeXml(text: string) {
   return text.replace(/[\u0000-\u001f\ufffe\uffff]/gu, ' ').replace(/[&<>"']/g, (char) =>
@@ -37,8 +38,10 @@ function motion(effect: Effect, age: number) {
   return { scale: 1, dy: 0, opacity: effect.style === 'fade' ? u * fade : 1 }
 }
 
-function font(size: number) {
-  return `font-family="Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-weight="700" font-size="${size}" text-anchor="middle"`
+function font(size: number, typeface?: Effect['typeface']) {
+  const family = typeface && typeface !== 'default' ? titleFonts[typeface].family : undefined
+  const fallback = 'Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif'
+  return `font-family="${family ? `${family}, ${fallback}` : fallback}" font-weight="${family ? 400 : 700}" font-size="${size}" text-anchor="middle"`
 }
 
 export function effectLayout(effect: Effect, width: number) {
@@ -88,7 +91,8 @@ function renderEffect(effect: Effect, age: number, width: number, height: number
   const labels = rows.map((line, index) => {
     const y = (index - (rows.length - 1) / 2) * rowHeight + effect.size * 0.34
     const body = escapeXml(line)
-    return `<text ${font(effect.size)} y="${y}" fill="#191024" stroke="#191024" stroke-width="${effect.size * 0.12}" stroke-linejoin="round">${body}</text><text ${font(effect.size)} y="${y}" fill="${effect.color}">${body}</text>`
+    const type = font(effect.size, effect.typeface)
+    return `<text ${type} y="${y}" fill="#191024" stroke="#191024" stroke-width="${effect.size * 0.12}" stroke-linejoin="round">${body}</text><text ${type} y="${y}" fill="${effect.color}">${body}</text>`
   }).join('')
   return `<g ${transform}>${badge}${lowerThird}${labels}${arrow}</g>`
 }

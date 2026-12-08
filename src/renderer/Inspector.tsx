@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowUp, Captions, ChevronDown, Film, SlidersHorizontal } from 'lucide-react'
 import type { Selection } from '../shared/bridge'
 import { clipLayout, type CommandName, type Project } from '../shared/project'
+import { titleFonts } from '../shared/typefaces'
 import { timecode } from './format'
 
 function NumberField({ label, value, update, min = 0, max, step = 0.01 }: {
@@ -80,6 +81,12 @@ export function Inspector(props: {
       {effect.shape === 'sticker' && <label className="property-row"><span>贴纸</span>
         <select value={effect.sticker ?? 'question'} onChange={(event) => command('edit_effect', { id: effect.id, sticker: event.target.value })}>
           <option value="question">问号</option><option value="star">星星</option><option value="heart">爱心</option>
+        </select>
+      </label>}
+      {effect.shape !== 'drawing' && effect.shape !== 'sticker' && <label className="property-row"><span>字体</span>
+        <select value={effect.typeface ?? 'default'} onChange={(event) => command('edit_effect', { id: effect.id, typeface: event.target.value })}>
+          <option value="default">系统默认</option>
+          {Object.entries(titleFonts).map(([id, face]) => <option key={id} value={id} style={{ fontFamily: face.family }}>{face.label}</option>)}
         </select>
       </label>}
       <label className="property-row"><span>动效</span><select value={effect.style} onChange={(e) => command('edit_effect', { id: effect.id, style: e.target.value })}>

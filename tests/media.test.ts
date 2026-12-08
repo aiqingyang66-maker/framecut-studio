@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { applyCommand, clipLayout, freshProject, projectDuration } from '../src/shared/project'
 import { analyzeVideoClip, exportMovie, grabFrame, inspectMedia, makeSounds, mediaTool } from '../src/main/media'
@@ -21,7 +21,7 @@ test('Windows FFmpeg 构建产物含剪辑后的画面、花字和音效', { tim
     project = applyCommand(project, 'edit_clip', { id: project.clips[0].id, volume: 0 })
     project = applyCommand(project, 'edit_clip', { id: project.clips[1].id, speed: 2, volume: 0 })
     project = applyCommand(project, 'add_effect', {
-      start: 0.6, duration: 0.7, text: '钱包告急', x: .5, y: .43, size: 66, color: '#ffdc58', shape: 'text', style: 'pop',
+      start: 0.6, duration: 0.7, text: '钱包告急', x: .5, y: .43, size: 66, color: '#ffdc58', shape: 'text', style: 'pop', typeface: 'happy',
     })
     project = applyCommand(project, 'add_sound', { start: 0.6, preset: 'ding', volume: 0.7 })
     project = applyCommand(project, 'add_effect', {
@@ -31,7 +31,7 @@ test('Windows FFmpeg 构建产物含剪辑后的画面、花字和音效', { tim
     const sounds = join(work, 'sounds')
     await makeSounds(sounds)
     let progress = 0
-    await exportMovie(project, output, sounds, new AbortController().signal, (value) => { progress = value })
+    await exportMovie(project, output, sounds, new AbortController().signal, (value) => { progress = value }, resolve('public/edigent/fonts'))
     assert.equal(progress, 1)
     assert((await stat(output)).size > 5000)
     const rendered = await inspectMedia(output)

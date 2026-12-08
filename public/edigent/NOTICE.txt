@@ -1,0 +1,25 @@
+Edigent —— AI 视频包装编辑器。版权所有，未经许可不得复制、修改、反编译或再分发本软件。
+
+自带的第三方组件和它们的许可：
+
+- Node.js —— MIT 许可  https://nodejs.org
+- Python（官方嵌入版）—— PSF 许可  https://www.python.org
+- NumPy —— BSD 许可  https://numpy.org
+- FFmpeg 6.0（gyan.dev essentials 静态版，含 x264 / x265）和 ffprobe —— GNU GPL 第 3 版  https://ffmpeg.org  编译版来源：https://www.gyan.dev/ffmpeg/builds/  源代码：https://github.com/FFmpeg/FFmpeg 。Edigent 以独立程序的方式调用它，未修改；GPL 全文见 https://www.gnu.org/licenses/gpl-3.0.html
+- Claude Code（Anthropic PBC）—— 按 Anthropic 商业条款预装，未经修改；用户用自己的 Anthropic 账号或 API Key 登录  https://code.claude.com/docs/en/legal-and-compliance
+- ONNX Runtime —— MIT 许可；OpenCV —— Apache 2.0；Pillow —— MIT-CMU；以及 runtime\python 里其他 Python 库（BSD / MIT / Apache 2.0 / MPL 2.0 / PSF），各自许可见 runtime\python\Lib\site-packages 下的 *.dist-info
+- pypdfium2 / PDFium（把 PDF 参考转成图片）—— BSD-3-Clause / Apache 2.0  https://github.com/pypdfium2-team/pypdfium2
+- 抠人像模型 U^2-Net（u2net_human_seg）—— Apache 2.0  https://github.com/xuebinqin/U-2-Net
+- 人脸检测 YuNet —— MIT（Copyright (c) 2020 Shiqi Yu）；人脸识别 SFace —— Apache 2.0  https://github.com/opencv/opencv_zoo
+- 说话人识别 CAM++（3D-Speaker）—— Apache 2.0  https://github.com/modelscope/3D-Speaker
+- 听感匹配 CLAP（LAION clap-htsat-unfused 的 ONNX 量化版）—— Apache 2.0  https://huggingface.co/laion/clap-htsat-unfused
+- 做代码动画用的 Chrome Headless Shell（Chromium）—— BSD 许可及其附带的第三方许可  https://www.chromium.org
+- 代码动画引擎用到的开源库（runtime\motion\node_modules，各自的许可文件在里面）：React / React DOM / scheduler —— MIT；esbuild —— MIT；three.js —— MIT；@react-three/fiber 及其依赖（zustand、its-fine、suspend-react、react-use-measure、use-sync-external-store）—— MIT；lottie-web（Airbnb）—— MIT；@rive-app/canvas-advanced-single（Rive）—— MIT；buffer / base64-js / ieee754 —— MIT / BSD-3-Clause
+- sherpa-onnx —— Apache 2.0 许可  https://github.com/k2-fsa/sherpa-onnx
+- SenseVoice-Small 语音识别模型（阿里巴巴 FunAudioLLM / 通义实验室）—— FunASR 模型许可协议 v1.1，模型名称和来源按协议保留  https://github.com/FunAudioLLM/SenseVoice  https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE
+- 站酷快乐体、站酷庆科黄油体、站酷小薇 LOGO 体 —— SIL Open Font License 1.1（免费商用）
+- 示范音效来自 Freesound，全部为 CC0（公有领域）  https://freesound.org
+- 界面提示音来自 Freesound，全部为 CC0：开始说话 #824189、结束说话 #528561、AI 回复 #760369、改完 #571513
+- 声音分离模型 Spleeter 2stems（Deezer）—— MIT 许可  https://github.com/deezer/spleeter  （模型文件取自 sherpa-onnx 的发布页）
+- 字体库里的字体（在软件里点了才下载）来自 Google Fonts，全部是开源许可：SIL Open Font License 1.1、Apache 2.0 或 Ubuntu Font License 1.0（都可免费商用）  https://github.com/google/fonts  清单见 public/fontlist.js
+- 音效库「在线搜」到的音效来自 Freesound，只搜 CC0（公有领域）的  https://freesound.org

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
-  ArrowDownToLine, Captions, Check, ChevronDown, CircleAlert, Clapperboard, ClipboardCheck, FilePlus2, Film, FolderOpen,
-  Link, Mic, Pencil, Plus, Redo2, Save, Send, Settings2, Sparkles, Square, Undo2, Volume2,
+  ArrowDownToLine, Captions, Check, ChevronDown, CircleAlert, ClipboardCheck, FilePlus2, Film, FolderOpen,
+  Link, Mic, Pencil, Plus, Save, Send, Settings2, Sparkles, Square, Volume2,
 } from 'lucide-react'
 import { isModelConfigured, type Bridge, type Selection } from '../shared/bridge'
 import {
@@ -10,6 +10,7 @@ import {
   type Asset, type CommandName, type DrawPoint, type Project, type Track,
 } from '../shared/project'
 import { Inspector } from './Inspector'
+import { EdigentIcon } from './EdigentIcon'
 import { Preview } from './Preview'
 import { QualityReview } from './QualityReview'
 import { Settings } from './Settings'
@@ -18,6 +19,7 @@ import { timecode } from './format'
 import { reviewProject, type ReviewIssue } from '../shared/review'
 import { searchAssets } from '../shared/search'
 import './style.css'
+import './edigent.css'
 
 declare global { interface Window { framecut: Bridge } }
 const api = window.framecut
@@ -28,6 +30,12 @@ type Review = { issues: ReviewIssue[]; scene?: { id: string; cuts: number[] } }
 const initial = freshProject()
 const prettyError = (error: unknown) => (error instanceof Error ? error.message : String(error))
   .replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
+
+function playCue(name: 'start' | 'stop' | 'reply' | 'done') {
+  const audio = new Audio(`./edigent/cues/${name}.mp3`)
+  audio.volume = .35
+  void audio.play().catch(() => {})
+}
 
 function App() {
   const [history, setHistory] = useState<History>({ present: initial, past: [], future: [] })
@@ -183,7 +191,10 @@ function App() {
     setPlaying(false)
     void run('export', '正在准备导出…', async () => {
       const file = await api.exportMovie(project)
-      if (file) setNotice({ text: `已导出 ${file}` })
+      if (file) {
+        setNotice({ text: `已导出 ${file}` })
+        playCue('done')
+      }
     })
   }
   const importVideo = () => void run('file', '正在读取素材…', async () => {
@@ -293,10 +304,12 @@ function App() {
     setPrompt('')
     setChat((old) => [...old, { role: 'user', content: text }])
     const recent = chat.flatMap(({ role, content }) => role === 'error' ? [] : [{ role, content: content.slice(0, 8000) }]).slice(-8)
+    playCue('start')
     void run('ai', '正在发起 AI 任务…', async () => {
       const result = await api.chat(project, { prompt: text, history: recent, selection, time })
       if (result.edits) commit(result.project)
       setChat((old) => [...old, { role: 'assistant', content: result.reply }])
+      playCue(result.edits ? 'done' : 'reply')
     }, (error) => setChat((old) => [...old, { role: 'error', content: prettyError(error) }]))
   }
 
@@ -318,7 +331,7 @@ function App() {
 
   return <main className="app">
     <header className="topbar">
-      <div className="brand"><div className="brand-mark"><Clapperboard size={19}/></div><span>FrameCut <b>Studio</b></span></div>
+      <div className="brand"><img className="logo-img" src="./edigent/logo.svg" alt=""/><span className="brand-name">FrameCut <span className="g">Studio</span></span></div>
       <div className="top-separator"/>
       <input className="project-title" aria-label="工程名称" key={project.title} defaultValue={project.title}
         maxLength={120} disabled={Boolean(busy)} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }}
@@ -334,8 +347,8 @@ function App() {
         <button className="icon-btn" title="打开工程" disabled={Boolean(busy)} onClick={open}><FolderOpen size={17}/></button>
         <button className="icon-btn" title="保存工程（Ctrl+S）" disabled={Boolean(busy)} onClick={() => save()}><Save size={16}/></button>
         <span className="tool-divider"/>
-        <button className="icon-btn" title="撤销（Ctrl+Z）" disabled={Boolean(busy) || !history.past.length} onClick={() => historyStep(false)}><Undo2 size={17}/></button>
-        <button className="icon-btn" title="重做（Ctrl+Y）" disabled={Boolean(busy) || !history.future.length} onClick={() => historyStep(true)}><Redo2 size={17}/></button>
+        <button className="icon-btn" title="撤销（Ctrl+Z）" disabled={Boolean(busy) || !history.past.length} onClick={() => historyStep(false)}><EdigentIcon name="undo" size={17}/></button>
+        <button className="icon-btn" title="重做（Ctrl+Y）" disabled={Boolean(busy) || !history.future.length} onClick={() => historyStep(true)}><EdigentIcon name="redo" size={17}/></button>
         <span className="tool-divider"/>
         <button className="icon-btn" title="设置" disabled={Boolean(busy)} onClick={() => setShowSettings(true)}><Settings2 size={17}/></button>
       </div>
@@ -390,8 +403,6 @@ function App() {
           <span className="stage-spacer"/>
           <span>{project.clips.length} 个片段</span>
         </div>
-        <Timeline project={project} selection={selection} time={time} busy={Boolean(busy)} seek={(next) => { setPlaying(false); seek(next) }}
-          select={setSelection} toggleLock={toggleLock} split={split} remove={remove} move={place}/>
       </div>
 
       <section className="assistant" aria-label="AI 剪辑助手">
@@ -417,11 +428,17 @@ function App() {
           <textarea value={prompt} maxLength={8000} onChange={(e) => setPrompt(e.target.value)} placeholder="描述你想要的剪辑效果…"
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() } }}/>
           <div className="composer-footer"><span>Enter 发送</span>{busy === 'ai'
-            ? <button type="button" className="submit-btn" title="停止 AI 任务" onClick={() => void api.cancel('ai')}><Square size={15}/></button>
+            ? <button type="button" className="submit-btn" title="停止 AI 任务" onClick={() => {
+              playCue('stop')
+              void api.cancel('ai')
+            }}><Square size={15}/></button>
             : <button className="submit-btn" title="发送" disabled={!prompt.trim() || Boolean(busy)}><Send size={15}/></button>}</div>
         </form>
       </section>
     </div>
+
+    <Timeline project={project} selection={selection} time={time} busy={Boolean(busy)} seek={(next) => { setPlaying(false); seek(next) }}
+      select={setSelection} toggleLock={toggleLock} split={split} remove={remove} move={place}/>
 
     <footer className="statusbar">
       <span><i className={busy ? 'working' : ''}/>{jobStatus || (dirty ? '未保存' : (filename || '本地工程'))}</span>

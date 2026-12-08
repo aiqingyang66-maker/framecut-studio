@@ -271,7 +271,10 @@ function registerHandlers() {
       const source = await realpath(asset.path).catch(() => resolve(asset.path))
       if (source.toLowerCase() === destination.toLowerCase()) throw new Error('导出位置不能覆盖原素材')
     }
-    await exportMovie(project, output, soundsPath, signal, (progress) => event({ type: 'export', progress }))
+    const fonts = app.isPackaged
+      ? join(process.resourcesPath, 'app.asar.unpacked/build/renderer/edigent/fonts')
+      : join(__dirname, '../renderer/edigent/fonts')
+    await exportMovie(project, output, soundsPath, signal, (progress) => event({ type: 'export', progress }), fonts)
     return output
   }))
   handle('settings', async () => {
@@ -332,7 +335,7 @@ void app.whenReady().then(async () => {
 
   window = new BrowserWindow({
     title: 'FrameCut Studio', width: 1536, height: 960, minWidth: 1080, minHeight: 710,
-    backgroundColor: '#121218', autoHideMenuBar: true,
+    icon: join(__dirname, '../renderer/edigent/icon.ico'), backgroundColor: '#121316', autoHideMenuBar: true,
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, preload: join(__dirname, 'preload.cjs') },
   })
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))

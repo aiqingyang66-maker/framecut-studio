@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Clapperboard, Maximize, Pause, Play, SkipBack, SkipForward, Video } from 'lucide-react'
+import { Clapperboard, Maximize, Pause, Play, Video } from 'lucide-react'
 import { canvasSize, clipAt, clipZoom, clamp, cueLength, fps, projectDuration, timelineTranscript, type DrawPoint, type Project } from '../shared/project'
 import { overlaySvg } from '../shared/overlay'
 import { timecode } from './format'
 import { DrawingSurface } from './DrawingSurface'
+import { EdigentIcon } from './EdigentIcon'
 
 export function Preview(props: {
   project: Project; time: number; playing: boolean; seek: (time: number) => void;
@@ -87,9 +88,9 @@ export function Preview(props: {
     <div className="transport">
       <div className="transport-time"><strong>{timecode(time)}</strong><span> / {timecode(duration)}</span></div>
       <div className="play-buttons">
-        <button className="icon-btn" title="跳到开头" onClick={() => seek(0)}><SkipBack size={16}/></button>
+        <button className="icon-btn" title="跳到开头" onClick={() => seek(0)}><EdigentIcon name="previous"/></button>
         <button className="play-btn" title={playing ? '暂停' : '播放'} disabled={!duration || Boolean(props.onDraw)} onClick={() => setPlaying(!playing)}>{playing ? <Pause size={17} fill="currentColor"/> : <Play size={17} fill="currentColor"/>}</button>
-        <button className="icon-btn" title="跳到结尾" onClick={() => seek(duration)}><SkipForward size={16}/></button>
+        <button className="icon-btn" title="跳到结尾" onClick={() => seek(duration)}><EdigentIcon name="next"/></button>
       </div>
       <button className="icon-btn fullscreen" title="全屏预览" onClick={() => {
         if (document.fullscreenElement) void document.exitFullscreen()

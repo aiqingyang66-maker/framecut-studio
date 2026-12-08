@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { titleFonts, type TitleFont } from './typefaces'
 
 export const fps = 30
 export const frame = (seconds: number) => Math.round(seconds * fps) / fps
@@ -34,6 +35,7 @@ const effectProps = {
   text: z.string().trim().min(1).max(100), shape: shapeSchema, style: styleSchema,
   x: z.number().min(0.05).max(0.95), y: z.number().min(0.05).max(0.95),
   color: z.string().regex(/^#[0-9a-f]{6}$/i), size: z.number().min(14).max(190),
+  typeface: z.enum(['default', ...Object.keys(titleFonts) as TitleFont[]]).optional(),
   sticker: stickerSchema.optional(), points: drawingPoints.optional(),
 }
 const soundProps = { start: seconds, preset: soundSchema, volume: z.number().min(0).max(1) }

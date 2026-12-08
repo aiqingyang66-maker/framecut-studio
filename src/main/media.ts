@@ -6,6 +6,7 @@ import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
 import { Resvg } from '@resvg/resvg-js'
 import { overlaySvg } from '../shared/overlay'
+import { titleFonts } from '../shared/typefaces'
 import { canvasSize, clipLayout, clipZoom, cueLength, fps, frame, projectDuration, timelineTranscript, type Asset, type Project } from '../shared/project'
 import type { ClipAnalysis } from '../shared/bridge'
 
@@ -158,6 +159,7 @@ function colorFilters(clip: Project['clips'][number]) {
 
 export async function exportMovie(
   project: Project, output: string, soundsDirectory: string, signal: AbortSignal, progress: (fraction: number) => void,
+  fontsDirectory?: string,
 ) {
   const clips = clipLayout(project)
   if (!clips.length) throw new Error('先把视频添加到时间线')
@@ -253,7 +255,10 @@ export async function exportMovie(
           if (child.exitCode !== null || child.stdin.destroyed) return
           const svg = overlaySvg(project, transcript, index / fps)
           if (svg !== lastSvg) {
-            png = new Resvg(svg, { font: { defaultFontFamily: 'Microsoft YaHei' } }).render().asPng()
+            const fontFiles = fontsDirectory && Object.values(titleFonts)
+              .filter(({ family }) => svg.includes(`font-family="${family},`))
+              .map(({ file }) => join(fontsDirectory, file))
+            png = new Resvg(svg, { font: { defaultFontFamily: 'Microsoft YaHei', fontFiles: fontFiles || undefined } }).render().asPng()
             lastSvg = svg
           }
           if (!child.stdin.write(png)) {

@@ -1,8 +1,9 @@
 import { useRef, useState, type PointerEvent } from 'react'
-import { Captions, Film, Lock, LockOpen, Minus, Plus, Scissors, Sparkles, Trash2, Volume2 } from 'lucide-react'
+import { Captions, Film, Lock, LockOpen, Minus, Plus, Sparkles, Volume2 } from 'lucide-react'
 import { clamp, clipLayout, cueLength, frame, projectDuration, timelineTranscript, type Project, type Track } from '../shared/project'
 import type { Selection } from '../shared/bridge'
 import { timecode } from './format'
+import { EdigentIcon } from './EdigentIcon'
 
 const cueNames = { ding: '叮', whoosh: '掠过', hit: '重击' }
 const rulerSteps = [0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800]
@@ -55,8 +56,8 @@ export function Timeline(props: {
   return <section className="timeline" aria-label="多轨时间线">
     <header className="panel-bar"><span><Film size={15}/> 时间线</span>
       <div className="timeline-tools">
-        <button className="icon-btn" title="在播放头处切分" disabled={props.busy || !duration} onClick={props.split}><Scissors size={16}/></button>
-        <button className="icon-btn" title="移除选中元素" disabled={props.busy || !selection} onClick={props.remove}><Trash2 size={15}/></button>
+        <button className="icon-btn" title="在播放头处切分" disabled={props.busy || !duration} onClick={props.split}><EdigentIcon name="split"/></button>
+        <button className="icon-btn" title="移除选中元素" disabled={props.busy || !selection} onClick={props.remove}><EdigentIcon name="delete"/></button>
         <span className="tool-divider"/>
         <button className="icon-btn" title="缩小时间线" onClick={() => setZoom((z) => Math.max(18, z - 25))}><Minus size={14}/></button>
         <input type="range" min={18} max={220} value={zoom} onChange={(e) => setZoom(Number(e.target.value))} aria-label="时间线缩放"/>

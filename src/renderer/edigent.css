@@ -1,0 +1,87 @@
+/* Workbench styles adapted from Edigent 2.0.7 public/style.css. */
+@font-face { font-family: "ZCOOL KuaiLe"; src: url("/edigent/fonts/ZCOOLKuaiLe-Regular.ttf") format("truetype"); font-display: swap; }
+@font-face { font-family: "ZCOOL QingKe HuangYou"; src: url("/edigent/fonts/ZCOOLQingKeHuangYou-Regular.ttf") format("truetype"); font-display: swap; }
+@font-face { font-family: "ZCOOL XiaoWei"; src: url("/edigent/fonts/ZCOOLXiaoWei-Regular.ttf") format("truetype"); font-display: swap; }
+@font-face { font-family: "Smiley Sans"; src: url("/edigent/fonts/SmileySans-Oblique.ttf") format("truetype"); font-display: swap; }
+@font-face { font-family: "PangMenZhengDao"; src: url("/edigent/fonts/PangMenZhengDao.ttf") format("truetype"); font-display: swap; }
+@font-face { font-family: "YouSheBiaoTiHei"; src: url("/edigent/fonts/YouSheBiaoTiHei.ttf") format("truetype"); font-display: swap; }
+
+:root {
+  --bg: #121316; --panel: #1b1d22; --panel2: #23262c; --line: #2f333b; --line2: #3a3f49;
+  --text: #e8eaee; --muted: #9aa0ab; --faint: #6b717c; --accent: #4d7cff; --accent2: #7b9dff;
+  --ai: #b388ff; --ok: #3ccf8e; --t-text: #4d7cff; --t-fx: #ff8a3d; --t-video: #5b6170;
+  --t-words: #8a6dd8; --t-sfx: #e2b93b; --track-h: 34px; --head-w: 150px;
+  --base: var(--bg); --border: var(--line); --accent-bright: var(--accent2); --surface: var(--panel2);
+  color: var(--text); background: var(--bg); font-family: "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+}
+
+.app { grid-template-rows: 46px minmax(0, 1fr) clamp(218px, 30vh, 326px) 27px; }
+.topbar { gap: 14px; padding: 0 12px; background: var(--panel); }
+.brand { gap: 8px; }
+.logo-img { width: 28px; height: 28px; display: block; }
+.brand-name { font: 700 17px "Segoe UI", "Microsoft YaHei UI", sans-serif; letter-spacing: .3px; color: #fff; }
+.brand-name .g { color: var(--ai); }
+.btn, .icon-btn { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; height: 28px; min-width: 28px; }
+.btn:not(:disabled):hover, .icon-btn:not(:disabled):hover { border-color: var(--line2); background: #2a2e35; }
+button.primary, .submit-btn { background: var(--accent); border: 0; border-radius: 6px; color: #fff; font-weight: 600; }
+button.primary:not(:disabled):hover, .submit-btn:not(:disabled):hover { background: var(--accent2); color: #121316; }
+
+.workspace { grid-template-columns: clamp(255px, 23vw, 320px) minmax(0, 1fr) clamp(208px, 21vw, 290px); }
+.panel-bar { height: 38px; flex-basis: 38px; padding: 0 12px; }
+.assistant { grid-column: 1; grid-row: 1; border-left: 0; border-right: 1px solid var(--line); background: var(--panel); }
+.assistant .panel-bar svg { color: var(--ai); }
+.messages { display: flex; flex-direction: column; gap: 10px; padding: 12px; scrollbar-color: var(--line2) var(--panel); }
+.message { max-width: 92%; margin: 0; padding: 8px 10px; border-radius: 10px; }
+.message-user { align-self: flex-end; background: #2b3a66; border: 0; border-bottom-right-radius: 3px; }
+.message-assistant { align-self: flex-start; background: var(--panel2); border: 1px solid var(--line); border-bottom-left-radius: 3px; }
+.assistant-icon { width: 42px; height: 42px; }
+.chat-empty h2 { font-family: "Smiley Sans", "Microsoft YaHei UI", sans-serif; font-weight: 400; }
+.composer { margin: 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: 10px 12px; background: var(--panel); }
+.composer textarea { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 8px; resize: none; }
+.composer textarea:focus { border-color: var(--accent); }
+.composer-footer { margin-top: 8px; color: var(--muted); }
+.ai-state { background: var(--panel2); border-color: var(--line); color: var(--muted); }
+.ai-state i.online { background: var(--ok); }
+.prompt-suggestions button { background: var(--panel2); border-color: var(--line); color: var(--text); }
+.prompt-suggestions button:hover { background: #2a2e35; border-color: var(--line2); }
+
+.left-rail { grid-column: 3; grid-row: 1; border-right: 0; border-left: 1px solid var(--line); grid-template-rows: minmax(135px, 2fr) minmax(180px, 3fr); }
+.import-btn { width: 100%; color: var(--text); background: var(--panel2); border-color: var(--line); }
+.asset-icon, .asset.active { background: var(--panel2); color: var(--accent2); border-color: var(--line2); }
+.properties input:not([type="checkbox"]), .properties select { background: var(--panel2); color: var(--text); border-color: var(--line); }
+.center { grid-column: 2; grid-row: 1; grid-template-rows: minmax(0, 1fr) 35px; background: #0c0d10; }
+.viewer { grid-template-rows: 38px minmax(0, 1fr) 40px; }
+.viewer .panel-bar, .transport, .stage-tools, .statusbar { background: var(--panel); }
+.preview-area { padding: 14px; background: #0c0d10; }
+.screen { border: 0; border-radius: 0; background: #000; box-shadow: 0 0 0 1px var(--line); }
+.play-btn { width: 34px; height: 28px; border-radius: 6px; border: 0; background: var(--text); color: #111; }
+.play-btn:not(:disabled):hover { background: #fff; }
+.transport-time { font-family: Consolas, monospace; }
+.transport-time strong { color: var(--text); }
+.stage-tools { overflow-x: auto; }
+.stage-tools > span { white-space: nowrap; }
+
+.timeline { background: var(--panel); border-top: 1px solid var(--line); }
+.track-headers { width: var(--head-w); background: var(--panel); }
+.track-scroll { scrollbar-color: var(--line2) var(--bg); }
+.track-content { background-image: repeating-linear-gradient(to right, var(--line) 0 1px, transparent 1px var(--grid)); }
+.lane { background: #0c0d104d; }
+.track-effects { --track-color: var(--t-fx); }
+.track-video { --track-color: var(--t-video); }
+.track-sound { --track-color: var(--t-sfx); }
+.track-captions { --track-color: var(--t-words); }
+.track-head > span { border-left: 4px solid var(--track-color); padding-left: 6px; border-radius: 3px; }
+.track-head > span > svg { color: var(--text); }
+.clip-block, .lane-video .clip-block, .lane-sound .clip-block, .lane-captions .clip-block {
+  color: var(--text); background: color-mix(in srgb, var(--track-color) 24%, var(--panel));
+  border-color: color-mix(in srgb, var(--track-color) 65%, var(--panel));
+}
+.lane-effects { --track-color: var(--t-fx); }
+.lane-video { --track-color: var(--t-video); }
+.lane-sound { --track-color: var(--t-sfx); }
+.lane-captions { --track-color: var(--t-words); }
+.playhead, .playhead::before { background: #fff; }
+.settings-modal { background: var(--panel); border-color: var(--line2); }
+.settings-modal input:not([type="checkbox"]), .settings-modal select { background: var(--panel2); border-color: var(--line); }
+
+.edigent-icon { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
