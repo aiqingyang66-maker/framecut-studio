@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { type Asset, type Project, type Transcript } from './project'
+import type { ReviewResult } from './review'
 
 export const settingsSchema = z.object({
   modelProvider: z.enum(['openai', 'claude-code']).default('openai'),
@@ -41,6 +42,8 @@ export type ClipAnalysis = {
   cuts: number[]
   intervals: { kind: 'black' | 'freeze'; start: number; end: number }[]
 }
+export const qualityReviewKind = z.enum(['beats', 'faces', 'model-subtitles'])
+export type QualityReviewKind = z.infer<typeof qualityReviewKind>
 export type Bridge = {
   importVideos: () => Promise<{ assets: Asset[]; errors: string[] }>
   relink: (asset: Asset) => Promise<Asset | null>
@@ -48,6 +51,7 @@ export type Bridge = {
   importSubtitles: () => Promise<Transcript[] | null>
   transcribe: (id: string) => Promise<Transcript[]>
   analyzeClip: (project: Project, clipId: string) => Promise<ClipAnalysis>
+  runQualityReview: (project: Project, kind: QualityReviewKind) => Promise<ReviewResult | null>
   open: () => Promise<{ project: Project; name: string } | null>
   save: (project: Project, saveAs: boolean) => Promise<string | null>
   reset: () => Promise<void>

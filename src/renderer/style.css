@@ -224,9 +224,14 @@ button.primary:not(:disabled):hover { background: #c1afff; color: #120a2a; borde
 .capability-detail { display: flex; gap: 6px; align-items: center; justify-content: space-between; color: #c4bdce; overflow-wrap: anywhere; }
 .capability-detail .btn { height: 24px; padding-inline: 6px; }
 .review-help { color: var(--muted); margin: 12px 0; }
+.review-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; }
+.review-reference summary { cursor: pointer; color: var(--accent-bright); margin: 12px 0; }
+.review-reference textarea { width: 100%; resize: vertical; min-height: 56px; }
 .review-list { list-style: none; margin: 12px 0 0; padding: 0; max-height: 64vh; overflow: auto; }
-.review-list button { display: grid; grid-template-columns: 100px 44px 1fr; gap: 8px; align-items: baseline; text-align: left; width: 100%; padding: 10px 5px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
-.review-list button:hover { background: var(--surface); }
+.review-list li { border-bottom: 1px solid var(--border); }
+.review-list .review-locate { display: grid; grid-template-columns: 85px 44px 1fr; gap: 8px; align-items: baseline; text-align: left; width: 100%; padding: 10px 5px; overflow-wrap: anywhere; }
+.review-list .review-locate:hover { background: var(--surface); }
+.review-list .review-apply { margin: 0 0 8px 15px; }
 .review-list time, .review-list small { color: var(--accent-bright); }
 .model-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
 .model-test, .connection-passed { display: flex; align-items: center; gap: 8px; }

@@ -33,8 +33,9 @@ export const capabilityGroups = [
     ['自由画', 'editor', '预览上拖动画线，图层可移动、改色、设动效'], ['代码动画', 'editor', 'JSON 关键帧 · 参数可编辑 · 预览与导出'], ['镜头运动', 'editor', '片段内的推拉与平移 · 预览与导出'], ['字幕', 'editor', 'SRT / VTT 与本地转录'],
   ] },
   { title: '质量把关', capabilities: [
-    ['卡点核对'], ['版面检查', 'editor', '检查包装贴边和图层遮挡'],
-    ['挡脸检查'], ['字幕校对', 'partial', '检查字幕重叠及截断 · 字词校对待接入'],
+    ['卡点核对', 'editor', '使用 FFmpeg 和从成片起点对齐的参考音频估算强拍偏差'], ['版面检查', 'editor', '检查包装贴边和图层遮挡'],
+    ['挡脸检查', 'partial', '导入带时间的人脸框 JSON 后可定位遮挡'],
+    ['字幕校对', 'editor', '按工程参考写法核对字幕，可选用已配置的主模型'],
   ] },
 ] as const satisfies readonly { title: string; capabilities: readonly Capability[] }[]
 

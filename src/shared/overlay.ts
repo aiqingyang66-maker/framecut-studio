@@ -26,7 +26,7 @@ function wrap(text: string, maxWidth: number): string[] {
   return result
 }
 
-function motion(effect: Effect, age: number) {
+export function effectMotion(effect: Effect, age: number) {
   const inTime = Math.min(0.34, effect.duration / 2)
   const u = clamp(age / inTime, 0, 1)
   const fade = clamp((effect.duration - age) / Math.min(0.12, effect.duration / 3), 0, 1)
@@ -78,7 +78,7 @@ function renderEffect(effect: Effect, age: number, width: number, height: number
     if (opacity === 0) return ''
     transform = `opacity="${opacity}" transform="translate(${(effect.x + x) * width} ${(effect.y + y) * height}) rotate(${rotation}) scale(${scale})"`
   } else {
-    const m = motion(effect, age)
+    const m = effectMotion(effect, age)
     transform = `opacity="${m.opacity}" transform="translate(${effect.x * width} ${effect.y * height + m.dy}) scale(${m.scale})"`
   }
   if (effect.shape === 'drawing') {

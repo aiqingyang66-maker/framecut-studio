@@ -5,10 +5,13 @@ import { tmpdir } from 'node:os'
 import { basename, extname, isAbsolute, join, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { z } from 'zod'
-import { aiContextSchema, defaultSettings, settingsSchema, transcriptionProvider, type Settings, type UiEvent } from '../shared/bridge'
+import { aiContextSchema, defaultSettings, qualityReviewKind, settingsSchema, transcriptionProvider, type Settings, type UiEvent } from '../shared/bridge'
 import { assetSchema, clipLayout, parseSubtitles, readProject, type Asset, type Project } from '../shared/project'
+import { faceReviewDataSchema, reviewFaceObstructions } from '../shared/face-review'
 import { runAgent } from './agent'
+import { analyzeBeatReference } from './beat-analysis'
 import { createModel, modelEndpoint, testModelConnection } from './model'
+import { reviewSubtitlesWithModel } from './subtitle-review'
 import { hasSenseVoice, transcribeSenseVoice } from './sensevoice'
 import { analyzeVideoClip, checkVideoPath, exportMovie, grabFrame, inspectMedia, makeProxy, makeSounds, mediaTool } from './media'
 
@@ -219,6 +222,30 @@ function registerHandlers() {
   handle('analyze-clip', (value, id) => runJob('inspect', (signal) => analyzeClip(
     readProject(value), z.string().uuid().parse(id), signal,
   )))
+  handle('quality-review', (value, action) => runJob('inspect', async (signal) => {
+    const project = readProject(value)
+    const kind = qualityReviewKind.parse(action)
+    if (kind === 'model-subtitles') {
+      const config = await loadConfig()
+      return reviewSubtitlesWithModel(project, createModel(config.settings, getApiKey(config.settings, config)), signal)
+    }
+    const [path] = await openFile({ properties: ['openFile'], filters: kind === 'faces'
+      ? [{ name: '人脸框 JSON', extensions: ['json'] }]
+      : [{ name: '参考音频', extensions: ['wav', 'mp3', 'flac', 'aac', 'm4a', 'ogg', 'opus', 'mp4', 'mov'] }],
+    })
+    if (!path) return null
+    signal.throwIfAborted()
+    if (kind === 'beats') return analyzeBeatReference(project, path, signal)
+    if ((await stat(path)).size > 32 * 1024 * 1024) throw new Error('人脸框文件超过 32 MB，请选用较低采样频率')
+    const json = await readFile(path, { encoding: 'utf8', signal })
+    let data
+    try {
+      data = faceReviewDataSchema.parse(JSON.parse(json.replace(/^\uFEFF/, '')))
+    } catch {
+      throw new Error('无法读取人脸框 JSON。请检查版本、素材 ID、采样时间顺序和归一化坐标')
+    }
+    return reviewFaceObstructions(project, data)
+  }))
   handle('open', async () => {
     const [path] = await openFile({ properties: ['openFile'], filters: [{ name: 'FrameCut 工程', extensions: ['json'] }] })
     if (!path) return null

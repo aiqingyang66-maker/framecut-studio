@@ -9,6 +9,7 @@ const bridge: Bridge = {
   importSubtitles: () => call('subtitles'),
   transcribe: (id) => call('transcribe', id),
   analyzeClip: (project, clipId) => call('analyze-clip', project, clipId),
+  runQualityReview: (project, kind) => call('quality-review', project, kind),
   open: () => call('open'),
   save: (project, saveAs) => call('save', project, saveAs),
   reset: () => call('reset'),

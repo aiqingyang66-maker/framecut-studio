@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "assets": [{
+    "assetId": "2f58038a-0896-408c-a02d-663dce930a83",
+    "width": 1920,
+    "height": 1080,
+    "frames": [
+      { "time": 2.0, "boxes": [{ "x": 0.45, "y": 0.45, "width": 0.10, "height": 0.10 }] },
+      { "time": 2.8, "boxes": [{ "x": 0.45, "y": 0.45, "width": 0.10, "height": 0.10 }] },
+      { "time": 3.0, "boxes": [] },
+      { "time": 4.0, "boxes": [{ "x": 0.45, "y": 0.45, "width": 0.10, "height": 0.10 }] }
+    ]
+  }]
+}

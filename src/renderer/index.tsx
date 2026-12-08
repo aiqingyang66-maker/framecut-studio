@@ -13,11 +13,12 @@ import {
 import { Inspector } from './Inspector'
 import { EdigentIcon } from './EdigentIcon'
 import { Preview } from './Preview'
-import { QualityReview } from './QualityReview'
+import { QualityReview, type ReviewMode } from './QualityReview'
 import { Settings } from './Settings'
 import { Timeline } from './Timeline'
 import { timecode } from './format'
 import { reviewProject, type ReviewIssue } from '../shared/review'
+import { parseProofreadingReference, reviewApprovedNames } from '../shared/proofreading'
 import { searchAssets } from '../shared/search'
 import './style.css'
 import './edigent.css'
@@ -27,7 +28,8 @@ const api = window.framecut
 type History = { present: Project; past: Project[]; future: Project[] }
 type Chat = { role: 'user' | 'assistant' | 'error'; content: string }
 type Busy = 'ai' | 'export' | 'transcribe' | 'inspect' | 'file'
-type Review = { issues: ReviewIssue[]; scene?: { id: string; cuts: number[] } }
+type Review = { issues: ReviewIssue[]; message?: string; error?: string; scene?: { id: string; cuts: number[] } }
+const layoutHelp = '检查包装贴边、图层遮挡、字幕重叠和字幕截断。版面结果按文字和动画范围估算。'
 const initial = freshProject()
 const prettyError = (error: unknown) => (error instanceof Error ? error.message : String(error))
   .replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
@@ -123,6 +125,7 @@ function App() {
         setPlaying(false)
         setNotice({ text: `已缩短 ${(duration - projectDuration(next)).toFixed(2)} 秒，按 Ctrl+Z 可撤销` })
       }
+      return true
     } catch (error) {
       fail(error)
     }
@@ -268,6 +271,35 @@ function App() {
       setReview({ issues: issues.sort((a, b) => a.time - b.time), scene: { id: clip.id, cuts } })
     })
   }
+  const saveReviewReference = (value: string) => {
+    try {
+      parseProofreadingReference(value)
+      commit(readProject({ ...project, proofreadingReference: value }))
+      setReview((current) => current && { ...current, error: undefined })
+    } catch (error) {
+      setReview((current) => current && { ...current, error: prettyError(error) })
+    }
+  }
+  const runReview = (mode: ReviewMode, reference: string) => {
+    if (active.current) return
+    const error = (value: unknown) => setReview((current) => current && { ...current, error: prettyError(value) })
+    try {
+      if (mode === 'layout') {
+        setReview({ issues: reviewProject(project), message: layoutHelp })
+      } else if (mode === 'local-subtitles') {
+        setReview(reviewApprovedNames({ ...project, proofreadingReference: reference }))
+      } else {
+        const snapshot = mode === 'model-subtitles' ? readProject({ ...project, proofreadingReference: reference }) : project
+        setReview((current) => current && { ...current, error: undefined })
+        void run('inspect', '正在检查…', async () => {
+          const result = await api.runQualityReview(snapshot, mode)
+          if (result) setReview(result)
+        }, error)
+      }
+    } catch (value) {
+      error(value)
+    }
+  }
   const remove = () => {
     if (!selection) return
     const names = { video: 'delete_clip', effects: 'delete_effect', sound: 'delete_sound' } as const
@@ -402,7 +434,7 @@ function App() {
             onClick={() => command('add_sound', { start: effectStart(), preset: 'ding', volume: 0.55 })}><Volume2 size={15}/> 音效</button>
           <button className="btn" disabled={Boolean(busy) || !duration} onClick={() => {
             setPlaying(false)
-            setReview({ issues: reviewProject(project) })
+            setReview({ issues: reviewProject(project), message: layoutHelp })
           }}><ClipboardCheck size={14}/> 质量检查</button>
           <button className="btn" title="分析选中片段的镜头、黑场与静止画面" disabled={Boolean(busy) || !clip}
             onClick={analyze}><Film size={14}/> 镜头检测</button>
@@ -452,7 +484,19 @@ function App() {
       <span className="foot-right">Windows 桌面版 · v0.3.0</span>
     </footer>
     {notice && <div role={notice.error ? 'alert' : 'status'} className={`toast ${notice.error ? 'error' : ''}`}>{notice.error ? <CircleAlert size={17}/> : <Check size={17}/>}<span>{notice.text}</span></div>}
-    {review && <QualityReview issues={review.issues} analysis={Boolean(review.scene)} onClose={() => setReview(null)}
+    {review && <QualityReview issues={review.issues} message={review.message} error={review.error} analysis={Boolean(review.scene)} onClose={() => setReview(null)}
+      quality={review.scene ? undefined : {
+        reference: project.proofreadingReference ?? '', configured, busy: busy === 'inspect' ? jobStatus : '',
+        run: runReview, saveReference: saveReviewReference, cancel: () => void api.cancel('inspect'),
+        canApply: ({ action }) => !project.locked.includes(action?.name === 'edit_effect' ? 'effects'
+          : action?.name === 'edit_sound' ? 'sound' : 'captions'),
+        apply: ({ action, ...issue }) => {
+          if (action && command(action.name, action.input)) {
+            setReview({ ...review, issues: review.issues.filter((target) => target.action !== action) })
+            seek(issue.time)
+          }
+        },
+      }}
       onSplit={review.scene && review.scene.cuts.length > 0 && !project.locked.includes('video') ? () => {
         const { id, cuts } = review.scene!
         command('split_clip_at_scenes', { id, times: cuts })
@@ -460,6 +504,7 @@ function App() {
       } : undefined} onLocate={(issue) => {
       seek(issue.time)
       if (issue.effectId) setSelection({ track: 'effects', id: issue.effectId })
+      else if (issue.soundId) setSelection({ track: 'sound', id: issue.soundId })
       else setSelection(issue.clipId ? { track: 'video', id: issue.clipId } : null)
       setReview(null)
     }}/>}

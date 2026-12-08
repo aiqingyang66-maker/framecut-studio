@@ -55,6 +55,7 @@ export const projectSchema = z.object({
   aspect: z.enum(['16:9', '9:16']),
   assets: z.array(assetSchema), clips: z.array(clipSchema), effects: z.array(effectSchema),
   sounds: z.array(cueSchema), captions: z.boolean(), locked: z.array(trackSchema),
+  proofreadingReference: z.string().trim().max(5000).optional(),
 })
 export type Project = z.infer<typeof projectSchema>
 export type Asset = z.infer<typeof assetSchema>
@@ -85,17 +86,22 @@ export function projectDuration(project: Project) {
   return clipLayout(project).at(-1)?.end ?? 0
 }
 
-export function timelineTranscript(project: Project): Transcript[] {
+export function timelineCaptionSources(project: Project) {
+  const assets = new Map(project.assets.map((asset) => [asset.id, asset]))
   return clipLayout(project).flatMap((clip) =>
-    (project.assets.find((asset) => asset.id === clip.assetId)?.transcript ?? []).flatMap((line) => {
+    (assets.get(clip.assetId)?.transcript ?? []).flatMap((line, cueIndex) => {
       const from = Math.max(line.start, clip.from)
       const to = Math.min(line.end, clip.to)
       if (to <= from) return []
       const start = clip.start + (from - clip.from) / clip.speed
       const end = Math.min(clip.end, clip.start + (to - clip.from) / clip.speed)
-      return end > start ? [{ start, end, text: line.text }] : []
+      return end > start ? [{ start, end, text: line.text, clipId: clip.id, assetId: clip.assetId, cueIndex }] : []
     }),
   )
+}
+
+export function timelineTranscript(project: Project): Transcript[] {
+  return timelineCaptionSources(project).map(({ start, end, text }) => ({ start, end, text }))
 }
 
 export function clipAt(project: Project, seconds: number) {
@@ -133,6 +139,9 @@ export const commands = {
   edit_sound: z.object({ id, ...z.object(soundProps).partial().shape }),
   delete_sound: z.object({ id }),
   set_captions: z.object({ enabled: z.boolean() }),
+  edit_caption_text: z.object({
+    assetId: id, cueIndex: z.number().int().min(0), expected: transcriptSchema.shape.text, text: transcriptSchema.shape.text,
+  }),
 } as const
 export type CommandName = keyof typeof commands
 
@@ -140,7 +149,7 @@ const editableTrack: Record<CommandName, Track> = {
   insert_clip: 'video', split_clip: 'video', edit_clip: 'video', delete_clip: 'video', move_clip: 'video',
   trim_dialogue_gaps: 'video', split_clip_at_scenes: 'video',
   add_effect: 'effects', edit_effect: 'effects', delete_effect: 'effects',
-  add_sound: 'sound', edit_sound: 'sound', delete_sound: 'sound', set_captions: 'captions',
+  add_sound: 'sound', edit_sound: 'sound', delete_sound: 'sound', set_captions: 'captions', edit_caption_text: 'captions',
 }
 
 type Clip = z.infer<typeof clipSchema>
@@ -331,6 +340,13 @@ export function applyCommand(project: Project, name: CommandName, input: unknown
     }
     case 'set_captions': {
       next.captions = commands.set_captions.parse(input).enabled
+      break
+    }
+    case 'edit_caption_text': {
+      const { assetId, cueIndex, expected, text } = commands.edit_caption_text.parse(input)
+      const cue = next.assets[indexOf(next.assets, assetId)].transcript[cueIndex]
+      if (!cue || cue.text !== expected) throw new Error('字幕已变化，请重新校对')
+      cue.text = text
       break
     }
   }
