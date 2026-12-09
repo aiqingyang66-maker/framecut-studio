@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, protocol, safeStorage, type OpenDialogOptions } from 'electron'
+import { shell,app, BrowserWindow, dialog, ipcMain, protocol, safeStorage, type OpenDialogOptions } from 'electron'
 import { createReadStream } from 'node:fs'
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -7,6 +7,9 @@ import { Readable } from 'node:stream'
 import { z } from 'zod'
 import { processLabels, processModes, aiContextSchema, defaultSettings, settingsSchema, type Settings, type UiEvent } from '../shared/bridge'
 import { clipAt, assetSchema, parseSubtitles, readProject, type Asset } from '../shared/project'
+import {executeCapability,discover,gateway} from './capability'
+import {projectTools,readCapability,localIds} from '../shared/project-capabilities'
+import {capRequest,type Settings as CapabilitySettings} from '../shared/bridge'
 import { modelEndpoint, runAgent } from './agent'
 import { audioExt, deriveMedia, scanAudio, compositionFrame, scanShots, checkVideoPath, exportMovie, grabFrame, inspectMedia, makeProxy, makeSounds, mediaTool } from './media'
 
@@ -124,7 +127,25 @@ async function serveMedia(request: Request) {
   }
 }
 
+async function runCap(input:unknown,settings:CapabilitySettings,signal:AbortSignal){
+ const result=await executeCapability(input,{settings,directory:join(app.getPath('userData'),'ability-media'),script:join(__dirname,'offline.py'),source:registered,signal,
+ confirm:async detail=>(await dialog.showMessageBox(window,{type:'question',message:'运行外部能力？',detail,buttons:['取消','允许一次'],defaultId:0,cancelId:0})).response===1})
+ if(result.asset)remember(result.asset)
+ return result
+}
 function registerHandlers() {
+  handle('cap-reveal',async(id,format)=>{
+    const path=join(app.getPath('userData'),'ability-media',z.string().uuid().parse(id)+'.'+z.enum(['glb','png']).parse(format))
+    if(!(await stat(path)).isFile())throw Error('能力产物不存在');shell.showItemInFolder(path)
+  })
+  handle('cap-paths',async()=>{
+    const root=join('D:/Edigent','models'),python=join('D:/Edigent','runtime','python','python.exe')
+    if(!await stat(join(root,'sensevoice-small','model.int8.onnx')).then(s=>s.isFile()).catch(()=>false) || !await stat(python).then(s=>s.isFile()).catch(()=>false))throw Error('未找到已知安装，请手动选择本机路径。')
+    return {modelsDir:root,pythonExe:python}
+  })
+  handle('cap-discover',(url)=>discover(z.string().max(2048).parse(url)))
+  handle('cap-run',q=>runJob('derive',async s=>runCap(q,(await loadConfig()).settings,s)))
+
   handle('import', async () => {
     const files = await openFile({ properties: ['openFile', 'multiSelections'], filters: [videoFilter] })
     const assets: Asset[] = []
@@ -284,6 +305,7 @@ function registerHandlers() {
   handle('save-settings', async (value, keyValue, clear) => {
     const settings: Settings = settingsSchema.parse(value)
     const key = z.string().trim().max(4096).parse(keyValue)
+    if(settings.workerUrl)gateway(settings.workerUrl,'capabilities')
     if (settings.apiBase) modelEndpoint(settings.apiBase)
     const old = await loadConfig()
     if ([settings.whisperExe, settings.whisperModel].some((p) => p && !isAbsolute(p))) throw new Error('请选择完整的本地路径')
@@ -296,7 +318,16 @@ function registerHandlers() {
     const project = readProject(value)
     const context = aiContextSchema.parse(ctx)
     const config = await loadConfig()
+    const local=localIds
+    const external=config.settings.workerUrl?await discover(config.settings.workerUrl).catch(()=>[]):[]
     return runAgent({
+      capabilities:{local,external,invoke:async(input,edited)=>{
+        const q=capRequest.parse(input)
+        if(q.assetId && !edited.assets.some(a=>a.id===q.assetId && assetPaths.get(a.id)===a.path))throw Error('不属于当前工程的素材')
+        if(q.id==='cap01' && edited.locked.includes('captions'))throw Error('字幕轨已锁定')
+        if(!q.external&&projectTools[q.id])return readCapability(edited,q)
+        return runCap(q,config.settings,signal)
+      }},
       project, context, settings: config.settings,
       key: config.encryptedKey ? safeStorage.decryptString(Buffer.from(config.encryptedKey, 'base64')) : '',
       signal,

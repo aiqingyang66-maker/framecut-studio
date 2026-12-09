@@ -36,6 +36,7 @@
     "productName": "FrameCut Studio",
     "directories": {"output": "release"},
     "files": ["build/**/*", "package.json"],
+    "asarUnpack":["build/main/offline.py"],
     "win": {"signAndEditExecutable": false}
   }
 }

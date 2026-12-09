@@ -10,6 +10,9 @@ import {
   layerTracks,isLayerTrack,type LayerTrack,transitions, looks, applyCommand, clamp, clipAt, clipLayout, frame, fps, freshProject, projectDuration, readProject,
   type Asset, type CommandName, type Project, type Track,
 } from '../shared/project'
+import {projectTools,readCapability} from '../shared/project-capabilities'
+import { CapabilityLab } from './CapabilityLab'
+import {attachCapabilityResult} from '../shared/project'
 import { Inspector } from './Inspector'
 import { Preview } from './Preview'
 import { Settings } from './Settings'
@@ -304,7 +307,7 @@ function App() {
     return () => window.removeEventListener('keydown', listener)
   })
 
-  const tabs=['AI 助手','素材','参考','转场','滤镜']
+  const tabs=['AI 助手','素材','参考','转场','滤镜','能力']
   async function addRef(file?:File){
     if(!file)return
     if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>8*1024*1024||refs.length>=6){setNotice({text:'最多 6 张 PNG/JPEG/WebP，每张不超过 8 MB',error:true});return}
@@ -375,6 +378,14 @@ function App() {
             <button className="icon-btn" title="重新链接原视频" disabled={Boolean(busy)} onClick={relink}><Link size={15}/></button>
           </div>}
         </section>}
+        {tab==='能力'&&<CapabilityLab api={api} assets={project.assets} artifacts={project.artifacts} selected={assetId} busy={!!busy} settings={()=>setShowSettings(true)} ask={s=>{setTab('AI 助手');setPrompt(s)}} apply={async q=>{
+          if(active.current)throw Error('任务运行中')
+          if(!q.external&&projectTools[q.id])return readCapability(project,q)
+          if(q.id==='cap01'&&project.locked.includes('captions'))throw Error('字幕轨已锁定')
+          active.current='derive';setBusy('derive');setJobStatus('正在执行媒体能力…')
+          try{const r=await api.capRun(q);const next=attachCapabilityResult(project,r);if(next!==project)commit(next);if(r.asset)setAssetId(r.asset.id);return r}
+          finally{active.current=null;setBusy(null);setJobStatus('')}
+        }}/>}
         {tab==='参考' && <div className="rail-content"><label className="ref-add">＋ 添加美术包装参考<input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={e=>void addRef(e.target.files?.[0])}/></label><p>本次会话的参考图板，不会上传给模型或写入工程。</p>{refs.map((r,i)=><article key={i}><img src={r.url} alt={r.name}/><button className="btn" onClick={()=>setRefs(refs.filter((_,j)=>j!==i))}>移除 {r.name}</button></article>)}</div>}
         {tab==='转场' && <div className="rail-content"><h3>片段转场</h3><p>选中后一个片段设置入场。前一片段淡出，后一片段淡入；保留原有剪辑时长。</p>{Object.entries(transitions).map(([id,label])=><button className="btn" aria-pressed={(project.clips.find(c=>c.id===clip?.id)?.transition??'cut')===id} key={id} disabled={!clip||!!busy||project.locked.includes('video')} onClick={()=>clip&&command('edit_clip',{id:clip.id,transition:id})}>{label}</button>)}</div>}
         {tab==='滤镜' && <div className="rail-content"><h3>调色滤镜</h3><p>选中时间线中的视频片段以应用。</p>{Object.entries(looks).map(([id,[name]])=><button className="btn" disabled={!clip||!!busy||project.locked.includes('video')} key={id} onClick={()=>clip&&command('edit_clip',{id:clip.id,look:id})}>{name}</button>)}</div>}

@@ -49,6 +49,7 @@ export const deliverySchema=z.object({height:z.union([z.literal(720),z.literal(1
 export const tracks = ['video', 'effects', 'sound', 'captions',...layerTracks] as const
 export const trackSchema = z.enum(tracks)
 export const projectSchema = z.object({
+  artifacts:z.array(z.object({id:z.string().uuid(),name:z.string().max(160),format:z.enum(['glb','png'])})).max(500).optional(),
   layers:z.array(layerSchema).max(1000).optional(),delivery:deliverySchema.optional(),
   glossary:z.array(z.object({from:z.string().trim().min(1).max(60),to:z.string().trim().min(1).max(60)})).max(100).optional(),
   version: z.literal(1), title: z.string().trim().min(1).max(120),
@@ -341,3 +342,13 @@ export function parseSubtitles(contents: string): Transcript[] {
 }
 
 export const cueLength = { ding: 0.36, whoosh: 0.46, hit: 0.24 }
+
+export function attachCapabilityResult(project:Project,result:import('./bridge').CapResult):Project{
+ if(result.asset||result.artifact)return readProject({...project,...(result.asset?{assets:[...project.assets,result.asset]}:{}),...(result.artifact?{artifacts:[...(project.artifacts??[]),result.artifact]}:{})})
+ if(result.transcript?.length && result.sourceId){
+   if(project.locked.includes('captions'))throw Error('字幕轨已锁定')
+   const lines=result.transcript
+   return readProject({...project,assets:project.assets.map(a=>a.id!==result.sourceId?a:{...a,transcript:[...a.transcript.filter(l=>!lines.some(r=>r.start<l.end&&r.end>l.start)),...lines].sort((x,y)=>x.start-y.start)})})
+ }
+ return project
+}

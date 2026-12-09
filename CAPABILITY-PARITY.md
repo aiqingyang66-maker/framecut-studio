@@ -1,4 +1,6 @@
-# FrameCut 与 Edigent 功能对照（本地开发版）
+# FrameCut 与 Edigent 功能对照（历史基线）
+
+**注意：本页为前期盘点，不代表当前接入状态。当前逐项能力、范围与限制见 [AI-COVERAGE.md](AI-COVERAGE.md) 和 [AI-INTEGRATION.md](AI-INTEGRATION.md)。**
 
 范围：对照此前盘点的 47 项 AI 能力，不是对原软件所有菜单、账户系统、跨平台行为的等价认证。没有移植原软件的二进制或使用其云端授权。下表的“有”表示存在所述路径，不表示和原版使用同一算法。
 

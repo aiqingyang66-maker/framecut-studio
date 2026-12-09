@@ -1,7 +1,9 @@
 import { z } from 'zod'
-import { commands, applyCommand, clipAt, clipLayout, projectDuration, timelineTranscript, type CommandName, type Project } from '../shared/project'
-import { type AiContext, type Settings } from '../shared/bridge'
+import { attachCapabilityResult,commands, applyCommand, clipAt, clipLayout, projectDuration, timelineTranscript, type CommandName, type Project } from '../shared/project'
+import {capRequest,type CapResult,type CapInput,type AiContext, type Settings } from '../shared/bridge'
 
+import {projectTools} from '../shared/project-capabilities'
+import {names,native,deriveCaps} from '../shared/catalog'
 type Part = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }
 type ToolCall = { id: string; type: 'function'; function: { name: string; arguments: string } }
 type Message =
@@ -74,6 +76,7 @@ const system = `你是 Windows 剪辑编辑器的助手。用简体中文回答�
 export async function runAgent(options: {
   project: Project; context: AiContext; settings: Settings; key: string; signal: AbortSignal;
   frame: (path: string, time: number, signal: AbortSignal) => Promise<string>;
+  capabilities?:{local:string[];external:string[];invoke:(input:CapInput,project:Project)=>Promise<CapResult>};
   composed?: (project:Project,time:number,signal:AbortSignal)=>Promise<string>;
   audio?: (assetId:string,from:number,duration:number,signal:AbortSignal)=>Promise<unknown>;
   scan?: (assetId: string, from: number, duration: number, signal: AbortSignal) => Promise<unknown>;
@@ -94,6 +97,8 @@ export async function runAgent(options: {
   if(options.scan) tools.push(withSchema('scan_shots','本机抽样分析最长60秒原片，返回疑似切镜及明暗、边缘统计，不上传图片。',scanSchema))
   if(options.audio) tools.push(withSchema('scan_audio','本地扫描原片静音区和瞬态重音，用于剪口和节奏候选。最长60秒。',scanSchema))
   if(options.composed && settings.allowFrames) tools.push(withSchema('inspect_composition','检查已应用本轮编辑的合成帧，含滤镜、花字、字幕和实际画布。用于检查排版。',readFrame))
+  const caps=options.capabilities
+  if(caps)tools.push(withSchema('run_capability','执行媒体能力；本地优先，external=true 只在用户指定用适配器时使用，外部调用每次单独确认。start/duration 为原片秒数。新素材不自动上轨。可用本地：'+caps.local.map(id=>id+'='+ (native[id]?.[1]??deriveCaps[id]??projectTools[id]??names[Number(id.slice(3))-1])).join('；')+'。可用外部：'+caps.external.map(id=>id+'='+names[Number(id.slice(3))-1]).join('；'),capRequest))
   let project = options.project
   let edits = 0
   let images = 0
@@ -123,7 +128,13 @@ export async function runAgent(options: {
       let content: unknown
       try {
         const input: unknown = JSON.parse(call.function.arguments)
-        if(name==='inspect_composition' && options.composed && settings.allowFrames){
+        if(name==='run_capability' && caps){
+          const q=capRequest.parse(input)
+          if(!(q.external?caps.external:caps.local).includes(q.id))throw Error('该执行通道未配置')
+          const result=await caps.invoke(q,project)
+          const next=attachCapabilityResult(project,result);if(next!==project)edits++;project=next
+          content={report:q.id==='cap09'?'片段声纹已在本机提取；不上传向量。':result.report.slice(0,8000),assetId:result.asset?.id}
+        }else if(name==='inspect_composition' && options.composed && settings.allowFrames){
           const {time}=readFrame.parse(input)
           if(images>=4) throw new Error('本轮取帧上限')
           inspected.push({time,url:await options.composed(project,time,signal)})

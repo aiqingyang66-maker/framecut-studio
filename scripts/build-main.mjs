@@ -1,3 +1,4 @@
+import {copyFile} from 'node:fs/promises'
 import { build } from 'esbuild'
 
 await build({
@@ -10,3 +11,5 @@ await build({
   outdir: 'build/main',
   outExtension: { '.js': '.cjs' },
 })
+
+await copyFile('workers/offline.py','build/main/offline.py')
