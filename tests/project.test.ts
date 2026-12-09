@@ -51,3 +51,11 @@ test('预览 SVG 在指定时段显示包装并转义模型返回的文字', () 
   assert.match(overlaySvg(project, [], 1.25), /&lt;svg&gt; &amp; 我/)
   assert.doesNotMatch(overlaySvg(project, [], 2.11), /<rect /)
 })
+
+test('带词时间的 VTT 随剪切和变速映射，不编造普通字幕的逐字时间',()=>{
+ const transcript=parseSubtitles('WEBVTT\n\n00:00:01.000 --> 00:00:03.000\n你好<00:00:02.000>世界')
+ let project=applyCommand({...freshProject(),assets:[{...asset,transcript}]},'insert_clip',{assetId:asset.id})
+ project=applyCommand(project,'edit_clip',{id:project.clips[0].id,from:1.5,to:3,speed:2})
+ assert.deepEqual(timelineTranscript(project)[0].words,[{start:0,end:.25,text:'你好'},{start:.25,end:.75,text:'世界'}])
+ assert.equal(parseSubtitles('00:00:00,000 --> 00:00:01,000\n你好')[0].words,undefined)
+})

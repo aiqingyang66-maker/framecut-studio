@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os'
 import { basename, extname, isAbsolute, join, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { z } from 'zod'
-import { aiContextSchema, defaultSettings, settingsSchema, type Settings, type UiEvent } from '../shared/bridge'
-import { assetSchema, parseSubtitles, readProject, type Asset } from '../shared/project'
+import { processLabels, processModes, aiContextSchema, defaultSettings, settingsSchema, type Settings, type UiEvent } from '../shared/bridge'
+import { clipAt, assetSchema, parseSubtitles, readProject, type Asset } from '../shared/project'
 import { modelEndpoint, runAgent } from './agent'
-import { checkVideoPath, exportMovie, grabFrame, inspectMedia, makeProxy, makeSounds, mediaTool } from './media'
+import { deriveMedia, scanAudio, compositionFrame, scanShots, checkVideoPath, exportMovie, grabFrame, inspectMedia, makeProxy, makeSounds, mediaTool } from './media'
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'framecut-media', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true } },
@@ -173,6 +173,19 @@ function registerHandlers() {
     const utf16 = buffer[0] === 0xff && buffer[1] === 0xfe
     return parseSubtitles(buffer.toString(utf16 ? 'utf16le' : 'utf8'))
   })
+  handle('derive',(id,value)=>runJob('derive', async signal=>{
+    const input=registered(id), mode=z.enum(processModes).parse(value)
+    const folder=join(app.getPath('userData'),'processed-media')
+    await mkdir(folder,{recursive:true})
+    const output=join(folder,crypto.randomUUID()+'.mp4')
+    try{
+      await deriveMedia(input,output,mode,signal)
+      const a=await inspectMedia(output)
+      a.name=basename(input)+' · '+processLabels[mode]
+      remember(a)
+      return a
+    }catch(e){await rm(output,{force:true});throw e}
+  }))
   handle('transcribe', (id) => runJob('transcribe', async (signal) => {
     const video = registered(id)
     await checkVideoPath(video)
@@ -276,6 +289,22 @@ function registerHandlers() {
       project, context, settings: config.settings,
       key: config.encryptedKey ? safeStorage.decryptString(Buffer.from(config.encryptedKey, 'base64')) : '',
       signal,
+      composed: async (edited,time,s) => {
+        const clip=clipAt(edited,time)
+        const asset=edited.assets.find(a=>a.id===clip?.assetId)
+        if(!asset || assetPaths.get(asset.id)!==asset.path) throw new Error('素材未获准读取')
+        return compositionFrame(edited,time,s)
+      },
+      audio: async (id,from,duration,s) => {
+        const asset=project.assets.find(a=>a.id===id)
+        if(!asset?.hasAudio || assetPaths.get(id)!==asset.path) throw new Error('音轨不存在或素材未获准读取')
+        return scanAudio(asset.path,from,duration,s)
+      },
+      scan: async (id,from,duration,s) => {
+        const asset=project.assets.find(a=>a.id===id)
+        if(!asset || assetPaths.get(id)!==asset.path) throw new Error('素材未获准读取')
+        return scanShots(asset.path,from,duration,s)
+      },
       frame: async (path, time, frameSignal) => {
         if (!project.assets.some((asset) => asset.path === path && assetPaths.get(asset.id) === path)) {
           throw new Error('素材已失效，请重新链接')
@@ -285,7 +314,7 @@ function registerHandlers() {
       progress: (message) => event({ type: 'ai', message }),
     })
   }))
-  handle('cancel', (kind) => jobs.get(z.enum(['ai', 'export', 'transcribe']).parse(kind))?.abort())
+  handle('cancel', (kind) => jobs.get(z.enum(['ai', 'export', 'transcribe','derive']).parse(kind))?.abort())
 }
 
 void app.whenReady().then(async () => {

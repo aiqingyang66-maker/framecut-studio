@@ -5,14 +5,18 @@ export const frame = (seconds: number) => Math.round(seconds * fps) / fps
 export const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
 const seconds = z.number().min(0).max(86400)
 const id = z.string().uuid()
+const wordSchema = z.object({start: seconds,end:seconds,text:z.string().min(1).max(6000)}).refine(w=>w.end>w.start)
 export const transcriptSchema = z.object({
+  words:z.array(wordSchema).max(6000).optional(),
   start: seconds, end: seconds, text: z.string().trim().min(1).max(6000),
 }).refine((item) => item.end > item.start)
 export const assetSchema = z.object({
   id, path: z.string().min(1), name: z.string().min(1), duration: seconds, hasAudio: z.boolean(),
   transcript: z.array(transcriptSchema),
 })
+export const looks = { original: ['原色','none','null'], mono: ['黑白','grayscale(1)','hue=s=0'], vivid: ['鲜艳','saturate(1.5)','eq=saturation=1.5'], muted: ['低饱和','saturate(0.5)','eq=saturation=0.5'] } as const
 const clipProps = {
+  look: z.enum(['original','mono','vivid','muted']).optional(),
   from: seconds, to: seconds, speed: z.number().min(0.5).max(2),
   volume: z.number().min(0).max(1),
 }
@@ -74,7 +78,13 @@ export function timelineTranscript(project: Project): Transcript[] {
       if (to <= from) return []
       const start = clip.start + (from - clip.from) / clip.speed
       const end = Math.min(clip.end, clip.start + (to - clip.from) / clip.speed)
-      return end > start ? [{ start, end, text: line.text }] : []
+      const words=line.words?.flatMap(w=>{
+        const a=Math.max(from,w.start), b=Math.min(to,w.end)
+        if(b<=a) return []
+        const ws=clip.start+(a-clip.from)/clip.speed,we=Math.min(end,clip.start+(b-clip.from)/clip.speed)
+        return we>ws?[{text:w.text,start:ws,end:we}]:[]
+      })
+      return end > start ? [{ start, end, text: line.text, ...(words?.length?{words}:{}) }] : []
     }),
   )
 }
@@ -97,6 +107,7 @@ export function readProject(value: unknown) {
 }
 
 export const commands = {
+  correct_caption: z.object({ assetId: id, line: z.number().int().min(0), expected: z.string(), text: z.string().trim().min(1).max(6000) }),
   insert_clip: z.object({ assetId: id }),
   split_clip: z.object({ id, time: seconds }),
   edit_clip: z.object({ id, ...z.object(clipProps).partial().shape }),
@@ -113,7 +124,7 @@ export const commands = {
 export type CommandName = keyof typeof commands
 
 const editableTrack: Record<CommandName, Track> = {
-  insert_clip: 'video', split_clip: 'video', edit_clip: 'video', delete_clip: 'video', move_clip: 'video',
+  correct_caption: 'captions', insert_clip: 'video', split_clip: 'video', edit_clip: 'video', delete_clip: 'video', move_clip: 'video',
   add_effect: 'effects', edit_effect: 'effects', delete_effect: 'effects',
   add_sound: 'sound', edit_sound: 'sound', delete_sound: 'sound', set_captions: 'captions',
 }
@@ -128,6 +139,14 @@ export function applyCommand(project: Project, name: CommandName, input: unknown
   if (project.locked.includes(editableTrack[name])) throw new Error('该轨道已锁定')
   const next = structuredClone(project)
   switch (name) {
+    case 'correct_caption': {
+      const data = commands.correct_caption.parse(input)
+      const line = next.assets[indexOf(next.assets, data.assetId)].transcript[data.line]
+      if (!line || line.text !== data.expected) throw new Error('台词已变更，请先重新搜索')
+      if(line.text!==data.text) delete line.words // old token labels no longer necessarily align
+      line.text = data.text
+      break
+    }
     case 'insert_clip': {
       const { assetId } = commands.insert_clip.parse(input)
       const asset = next.assets[indexOf(next.assets, assetId)]
@@ -221,10 +240,19 @@ export function parseSubtitles(contents: string): Transcript[] {
     if (!match) continue
     const text: string[] = []
     while (index + 1 < lines.length && lines[index + 1].trim() && !pattern.test(lines[index + 1])) {
-      text.push(lines[++index].replace(/<[^>]+>/g, '').trim())
+      text.push(lines[++index].trim())
     }
+    const raw=text.join(' '), start=toSeconds(match[1]), end=toSeconds(match[2])
+    const marks=[...raw.matchAll(/<((?:\d{1,3}:)?\d{2}:\d{2}[.,]\d{3})>/g)]
+    const pieces=[{at:start,pos:0},...marks.map(m=>({at:toSeconds(m[1]),pos:m.index!+m[0].length}))]
+    const valid=marks.length && pieces.every((m,i)=>m.at>=start && m.at<=end && (!i || m.at>=pieces[i-1].at))
+    const strip=(v:string)=>v.replace(/<[^>]+>/g,'').trim()
+    const words=valid?pieces.flatMap((m,i)=>{
+      const t=strip(raw.slice(m.pos,marks[i]?.index??raw.length)), to=pieces[i+1]?.at??end
+      return t && to>m.at?[{start:m.at,end:to,text:t}]:[]
+    }):[]
     const parsed = transcriptSchema.safeParse({
-      start: toSeconds(match[1]), end: toSeconds(match[2]), text: text.join(' '),
+      start, end, text:strip(raw), ...(words.length?{words}:{}),
     })
     if (parsed.success) result.push(parsed.data)
   }

@@ -1,3 +1,4 @@
+import { processLabels,processModes,type ProcessMode } from '../shared/bridge'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -20,7 +21,7 @@ declare global { interface Window { framecut: Bridge } }
 const api = window.framecut
 type History = { present: Project; past: Project[]; future: Project[] }
 type Chat = { role: 'user' | 'assistant' | 'error'; content: string }
-type Busy = 'ai' | 'export' | 'transcribe' | 'file'
+type Busy = 'derive' | 'ai' | 'export' | 'transcribe' | 'file'
 const initial = freshProject()
 const prettyError = (error: unknown) => (error instanceof Error ? error.message : String(error))
   .replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
@@ -207,6 +208,16 @@ function App() {
     await api.proxy(id)
     setProxies((old) => ({ ...old, [id]: Date.now() }))
   })
+  const derive = (mode:ProcessMode) => {
+    if(!selectedAsset)return
+    const source=selectedAsset
+    void run('derive','正在'+processLabels[mode]+'…',async()=>{
+      const asset=await api.derive(source.id,mode)
+      asset.transcript=source.transcript.filter(c=>c.end<=asset.duration)
+      commit({...project,assets:[...project.assets,asset]});setAssetId(asset.id)
+      setNotice({text:'处理结果已加入素材库，原片未改动'})
+    })
+  }
   const subtitles = (transcribe: boolean) => {
     if (!selectedAsset) return
     const asset = selectedAsset
@@ -322,6 +333,8 @@ function App() {
           {selectedAsset && <div className="asset-tools">
             <button className="btn" title="导入该素材的 SRT 或 VTT" disabled={Boolean(busy)} onClick={() => subtitles(false)}><Captions size={14}/> 字幕</button>
             <button className="btn" title="本地转录该素材" disabled={Boolean(busy)} onClick={() => subtitles(true)}><Mic size={14}/> 转录</button>
+            <select aria-label="本地素材处理" title="生成新素材，不修改原片" value="" disabled={Boolean(busy)} onChange={e=>derive(e.target.value as ProcessMode)}>
+              <option value="" disabled>处理素材…</option>{processModes.map(m=><option key={m} value={m} disabled={!selectedAsset.hasAudio && ['normalize','denoise','voice'].includes(m)}>{processLabels[m]}</option>)}</select>
             <button className="icon-btn" title="重新链接原视频" disabled={Boolean(busy)} onClick={relink}><Link size={15}/></button>
           </div>}
         </section>
@@ -373,7 +386,7 @@ function App() {
 
     <footer className="statusbar">
       <span><i className={busy ? 'working' : ''}/>{jobStatus || (dirty ? '未保存' : (filename || '本地工程'))}</span>
-      {(busy === 'export' || busy === 'transcribe') && <button className="stop-link" onClick={() => void api.cancel(busy)}>停止任务</button>}
+      {(busy === 'export' || busy === 'transcribe' || busy === 'derive') && <button className="stop-link" onClick={() => void api.cancel(busy)}>停止任务</button>}
       <span className="foot-right">Windows 桌面版 · v0.1.0</span>
     </footer>
     {notice && <div role={notice.error ? 'alert' : 'status'} className={`toast ${notice.error ? 'error' : ''}`}>{notice.error ? <CircleAlert size={17}/> : <Check size={17}/>}<span>{notice.text}</span></div>}

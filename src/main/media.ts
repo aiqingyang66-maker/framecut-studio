@@ -6,7 +6,7 @@ import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
 import { Resvg } from '@resvg/resvg-js'
 import { overlaySvg } from '../shared/overlay'
-import { canvasSize, clipLayout, cueLength, fps, projectDuration, timelineTranscript, type Asset, type Project } from '../shared/project'
+import { looks, canvasSize, clipLayout, cueLength, fps, projectDuration, timelineTranscript, type Asset, type Project } from '../shared/project'
 
 const runFile = promisify(execFile)
 const videoExtensions = new Set(['.mp4', '.mov', '.mkv', '.webm', '.m4v', '.avi', '.mts'])
@@ -126,7 +126,7 @@ export async function exportMovie(
       const clipTime = clip.frames / fps
       args.push('-ss', clip.from.toFixed(6), '-t', (clip.to - clip.from).toFixed(6), '-protocol_whitelist', 'file', '-i', asset.path)
       filters.push(
-        `[${input}:v:0]setpts=(PTS-STARTPTS)/${clip.speed},fps=${fps},scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,tpad=stop_mode=clone:stop_duration=1,trim=end_frame=${clip.frames},format=yuv420p[v${index}]`,
+        `[${input}:v:0]setpts=(PTS-STARTPTS)/${clip.speed},fps=${fps},scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,tpad=stop_mode=clone:stop_duration=1,trim=end_frame=${clip.frames},${looks[clip.look ?? 'original'][2]},format=yuv420p[v${index}]`,
       )
       filters.push(asset.hasAudio
         ? `[${input}:a:0]asetpts=PTS-STARTPTS,atempo=${clip.speed},aresample=48000,aformat=channel_layouts=stereo,volume=${clip.volume},apad,atrim=duration=${clipTime}[a${index}]`
@@ -222,4 +222,66 @@ export async function exportMovie(
       rm(partial, { force: true }),
     ])
   }
+}
+
+// Bounded local sampler: original asset timestamps, not edited timeline timestamps.
+export async function scanShots(path:string, from:number, duration:number, signal:AbortSignal) {
+  if(!Number.isFinite(from)||from<0||!Number.isFinite(duration)||duration<=0||duration>60) throw new Error('抽样范围无效')
+  const {stdout}=await mediaTool('ffmpeg',['-v','error','-nostdin','-ss',String(from),'-t',String(duration),
+    '-protocol_whitelist','file','-i',path,'-map','0:v:0','-vf','fps=4,scale=64:36,format=gray','-f','rawvideo','-'],30000,signal)
+  const size=64*36, cuts:number[]=[], samples:{time:number;brightness:number;edge:number}[]=[]
+  for(let i=0;i+size<=stdout.length;i+=size){
+    let light=0,edge=0,diff=0
+    for(let j=0;j<size;j++){
+      const v=stdout[i+j]; light+=v
+      if(j%64) edge+=Math.abs(v-stdout[i+j-1])
+      if(i) diff+=Math.abs(v-stdout[i-size+j])
+    }
+    const time=from+i/size/4
+    if(i && diff/size>36) cuts.push(time)
+    samples.push({time,brightness:Math.round(light/size),edge:Math.round(edge/(63*36))})
+  }
+  if(!samples.length) throw new Error('此区间未采到画面')
+  return {sampleHz:4,cuts,samples,note:'像素变化为候选切镜；闪光、快速运动也可能触发；低边缘强度不等于失焦。'}
+}
+export async function scanAudio(path:string,from:number,duration:number,signal:AbortSignal){
+  if(!Number.isFinite(from)||from<0||!Number.isFinite(duration)||duration<=0||duration>60) throw new Error('音频扫描范围无效')
+  const {stdout}=await mediaTool('ffmpeg',['-v','error','-nostdin','-ss',String(from),'-t',String(duration),'-protocol_whitelist','file','-i',path,
+    '-map','0:a:0','-ac','1','-ar','8000','-f','s16le','-'],30000,signal)
+  const silences:{from:number;to:number}[]=[], accents:number[]=[]
+  let quiet:number|null=null, previous=-90
+  const close=(end:number)=>{if(quiet!==null && end-quiet>=.25) silences.push({from:quiet,to:end});quiet=null}
+  for(let i=0;i+1<stdout.length;i+=800){
+    const count=Math.min(400,Math.floor((stdout.length-i)/2))
+    let sum=0
+    for(let k=0;k<count;k++) sum+=(stdout.readInt16LE(i+k*2)/32768)**2
+    const db=10*Math.log10(Math.max(1e-9,sum/count)),t=from+i/16000
+    if(db < -42){quiet??=t}else close(t)
+    if(db>-35 && db-previous>7 && t-(accents.at(-1)??-1)>.15) accents.push(t)
+    previous=db
+  }
+  close(from+stdout.length/16000)
+  return {silences,accents,note:'原片秒数，50ms能量窗；重音是瞬态候选，不等于乐理节拍。'}
+}
+
+export async function compositionFrame(project:Project,time:number,signal:AbortSignal){
+  const clip=clipLayout(project).find(c=>time>=c.start && time<c.end)
+  if(!clip) throw new Error('此时点无视频')
+  const a=project.assets.find(a=>a.id===clip.assetId)!
+  const {width,height}=canvasSize(project)
+  const sec=Math.min(clip.to-.001,clip.from+(time-clip.start)*clip.speed)
+  const {stdout}=await mediaTool('ffmpeg',['-v','error','-nostdin','-ss',String(Math.max(0,sec)),'-protocol_whitelist','file','-i',a.path,'-map','0:v:0','-frames:v','1','-vf',
+    `scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,${looks[clip.look??'original'][2]}`,'-f','image2pipe','-vcodec','mjpeg','-'],30000,signal)
+  if(!stdout.length) throw new Error('未提取到成片画面')
+  const svg=overlaySvg(project,timelineTranscript(project),time).replace(/(<svg[^>]*>)/, `$1<image href="data:image/jpeg;base64,${stdout.toString('base64')}" width="${width}" height="${height}"/>`)
+  return 'data:image/png;base64,'+new Resvg(svg,{fitTo:{mode:'width',value:Math.min(640,width)},font:{defaultFontFamily:'Microsoft YaHei'}}).render().asPng().toString('base64')
+}
+
+export async function deriveMedia(input:string,output:string,mode:import('../shared/bridge').ProcessMode,signal:AbortSignal){
+  await checkVideoPath(input)
+  const audio={normalize:'loudnorm=I=-16:TP=-1.5:LRA=11',denoise:'afftdn=nf=-25',voice:'highpass=f=80,afftdn=nf=-30,acompressor=threshold=0.125:ratio=3,loudnorm=I=-16:TP=-1.5:LRA=11'}
+  const args=mode==='upscale'||mode==='interpolate'
+    ? ['-vf',mode==='upscale'?"scale=w='min(iw*2,3840)':h='min(ih*2,3840)':force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos":"minterpolate=fps=60:mi_mode=mci",'-c:v','libx264','-preset','veryfast','-pix_fmt','yuv420p','-map','0:a:0?','-c:a','aac']
+    : ['-map','0:a:0','-af',audio[mode],'-c:v','libx264','-preset','veryfast','-c:a','aac','-ar','48000']
+  await mediaTool('ffmpeg',['-v','error','-nostdin','-n','-protocol_whitelist','file','-i',input,'-map','0:v:0',...args,'-movflags','+faststart',output],90*60_000,signal)
 }

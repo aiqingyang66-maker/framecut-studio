@@ -7,6 +7,7 @@ const bridge: Bridge = {
   relink: (asset) => call('relink', asset),
   proxy: (id) => call('proxy', id),
   importSubtitles: () => call('subtitles'),
+  derive: (id,mode) => call('derive',id,mode),
   transcribe: (id) => call('transcribe', id),
   open: () => call('open'),
   save: (project, saveAs) => call('save', project, saveAs),

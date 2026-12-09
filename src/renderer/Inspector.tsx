@@ -1,6 +1,6 @@
 import { ArrowDown, ArrowUp, Captions, ChevronDown, Film, SlidersHorizontal } from 'lucide-react'
 import type { Selection } from '../shared/bridge'
-import { clipLayout, type CommandName, type Project } from '../shared/project'
+import { looks, clipLayout, type CommandName, type Project } from '../shared/project'
 import { timecode } from './format'
 
 function NumberField({ label, value, update, min = 0, max, step = 0.01 }: {
@@ -40,6 +40,8 @@ export function Inspector(props: {
       <div className="property-range">{timecode(clip.start)} – {timecode(clip.end)}</div>
       <NumberField label="源入点（秒）" value={clip.from} max={asset.duration} update={(from) => command('edit_clip', { id: clip.id, from })}/>
       <NumberField label="源出点（秒）" value={clip.to} max={asset.duration} update={(to) => command('edit_clip', { id: clip.id, to })}/>
+      <label className="property-row"><span>调色滤镜</span><select value={clip.look ?? 'original'} onChange={e => command('edit_clip',{id:clip.id, look:e.target.value})}>
+        {Object.entries(looks).map(([key,[name]]) => <option key={key} value={key}>{name}</option>)}</select></label>
       <NumberField label="速度" value={clip.speed} min={0.5} max={2} step={0.1} update={(speed) => command('edit_clip', { id: clip.id, speed })}/>
       <NumberField label="音量" value={clip.volume} max={1} step={0.05} update={(volume) => command('edit_clip', { id: clip.id, volume })}/>
       <div className="property-actions">

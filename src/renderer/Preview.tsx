@@ -1,3 +1,4 @@
+import { looks } from '../shared/project'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Clapperboard, Maximize, Pause, Play, SkipBack, SkipForward, Video } from 'lucide-react'
 import { canvasSize, clipAt, clamp, cueLength, fps, projectDuration, timelineTranscript, type Project } from '../shared/project'
@@ -68,7 +69,7 @@ export function Preview(props: {
     <header className="panel-bar"><span><Video size={15}/> 成片预览</span><span className="monitor-format">{project.aspect} · {fps} FPS</span></header>
     <div className="preview-area">
       <div className={`screen ${width < height ? 'portrait' : ''}`} ref={screen} style={{ '--ratio': width / height } as React.CSSProperties}>
-        {src && <video src={src} key={src} ref={video} playsInline preload="auto"
+        {src && <video style={{filter:looks[current?.look ?? 'original'][1]}} src={src} key={src} ref={video} playsInline preload="auto"
           onLoadedMetadata={ensureFrame} onCanPlay={ensureFrame} onError={() => setFailed(src)}/>}
         {current && <div className="preview-overlay" aria-hidden="true" dangerouslySetInnerHTML={{ __html: overlaySvg(project, captions, frameTime) }}/>}
         {!current && <div className="empty-screen"><div className="empty-icon"><Clapperboard size={30} strokeWidth={1.5}/></div>
