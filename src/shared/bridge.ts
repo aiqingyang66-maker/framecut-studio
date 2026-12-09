@@ -37,6 +37,7 @@ export type CapResult={report:string;artifact?:{id:string;name:string;format:'gl
 export type Bridge = {
   capRun:(input:CapInput)=>Promise<CapResult>
   capReveal:(id:string,format:'glb'|'png')=>Promise<void>
+  promptCheck:()=>Promise<string>
   capPaths:()=>Promise<{modelsDir:string;pythonExe:string}>
   capDiscover:(url:string)=>Promise<string[]>
 

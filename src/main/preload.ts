@@ -3,7 +3,7 @@ import type { Bridge, UiEvent } from '../shared/bridge'
 
 const call = <T>(name: string, ...args: unknown[]): Promise<T> => ipcRenderer.invoke(`editor:${name}`, ...args)
 const bridge: Bridge = {
-  capReveal:(id,f)=>call('cap-reveal',id,f),capPaths:()=>call('cap-paths'),capRun:(i)=>call('cap-run',i),capDiscover:(u)=>call('cap-discover',u),
+  promptCheck:()=>call('prompt-check'),capReveal:(id,f)=>call('cap-reveal',id,f),capPaths:()=>call('cap-paths'),capRun:(i)=>call('cap-run',i),capDiscover:(u)=>call('cap-discover',u),
   importVideos: () => call('import'),
   relink: (asset) => call('relink', asset),
   proxy: (id) => call('proxy', id),

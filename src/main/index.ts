@@ -6,7 +6,7 @@ import { basename, dirname, relative, extname, isAbsolute, join, resolve } from 
 import { Readable } from 'node:stream'
 import { z } from 'zod'
 import { processLabels, processModes, aiContextSchema, defaultSettings, settingsSchema, type Settings, type UiEvent } from '../shared/bridge'
-import { clipAt, assetSchema, parseSubtitles, readProject, type Asset } from '../shared/project'
+import { freshProject,applyCommand,clipAt, assetSchema, parseSubtitles, readProject, type Asset } from '../shared/project'
 import {executeCapability,discover,gateway} from './capability'
 import {projectTools,readCapability,localIds} from '../shared/project-capabilities'
 import {capRequest,type Settings as CapabilitySettings} from '../shared/bridge'
@@ -138,6 +138,22 @@ function registerHandlers() {
     const path=join(app.getPath('userData'),'ability-media',z.string().uuid().parse(id)+'.'+z.enum(['glb','png']).parse(format))
     if(!(await stat(path)).isFile())throw Error('能力产物不存在');shell.showItemInFolder(path)
   })
+  handle('prompt-check',()=>runJob('prompt-check',async signal=>{
+    const {settings,encryptedKey}=await loadConfig()
+    if(!settings.apiBase||!settings.model)throw Error('请先保存模型名和 API 基址')
+    const origin=modelEndpoint(settings.apiBase).origin
+    const consent=await dialog.showMessageBox(window,{type:'question',message:'发送提示词调用自检？',detail:'将向 '+origin+' 的 '+settings.model+' 发送已接入的剪辑提示词和虚构工程，可能产生模型费用。不发送你的工程、素材或聊天记录。',buttons:['取消','开始自检'],defaultId:0,cancelId:0})
+    if(consent.response!==1)return '已取消，未发送。'
+    const at=(20+Math.floor(Math.random()*55))/30
+    const asset:Asset={id:crypto.randomUUID(),name:'样例',path:'synthetic-demo.mp4',duration:4,hasAudio:true,transcript:[{start:at,end:at+.5,text:'开箱'}]}
+    const project=applyCommand({...freshProject(),assets:[asset]},'insert_clip',{assetId:asset.id})
+    const calls:string[]=[]
+    const r=await runAgent({project,settings:{...settings,allowFrames:false},key:encryptedKey?safeStorage.decryptString(Buffer.from(encryptedKey,'base64')):'',signal:AbortSignal.any([signal,AbortSignal.timeout(120000)]),
+      context:{time:0,selection:null,history:[],prompt:'这是独立测试工程。请查台词，在说到「开箱」的句首添加文字为「开箱啦」的花字，同时加叮声。不要猜时间。'},
+      progress:()=>{},frame:async()=>{throw Error('测试不读取文件')},onToolSuccess:n=>calls.push(n)})
+    const ok=calls.some(n=>n==='get_transcript'||n==='read_transcript'||n==='search_assets')&&r.project.effects.some(e=>e.text==='开箱啦'&&Math.abs(e.start-at)<.001)&&r.project.sounds.some(s=>s.preset==='ding'&&Math.abs(s.start-at)<.001)
+    return (ok?'通过：真实模型查台词并把花字和音效放在正确帧。':'未通过：真实模型未完成规定动作或落点不符。')+' 工具记录：'+(calls.join(' → ')||'未调用')
+  }))
   handle('cap-paths',async()=>{
     const root=join('D:/Edigent','models'),python=join('D:/Edigent','runtime','python','python.exe')
     if(!await stat(join(root,'sensevoice-small','model.int8.onnx')).then(s=>s.isFile()).catch(()=>false) || !await stat(python).then(s=>s.isFile()).catch(()=>false))throw Error('未找到已知安装，请手动选择本机路径。')

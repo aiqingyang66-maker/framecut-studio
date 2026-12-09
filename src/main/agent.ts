@@ -1,3 +1,4 @@
+import {assemblePrompts,guideNames,guidePage} from './prompt-runtime'
 import { z } from 'zod'
 import { attachCapabilityResult,commands, applyCommand, clipAt, clipLayout, projectDuration, timelineTranscript, type CommandName, type Project } from '../shared/project'
 import {capRequest,type CapResult,type CapInput,type AiContext, type Settings } from '../shared/bridge'
@@ -80,12 +81,21 @@ export async function runAgent(options: {
   composed?: (project:Project,time:number,signal:AbortSignal)=>Promise<string>;
   audio?: (assetId:string,from:number,duration:number,signal:AbortSignal)=>Promise<unknown>;
   scan?: (assetId: string, from: number, duration: number, signal: AbortSignal) => Promise<unknown>;
+  onToolSuccess?:(name:string)=>void;
   progress: (message: string) => void;
 }) {
   const { context, settings, key, signal } = options
   if (!settings.apiBase || !settings.model) throw new Error('请先在设置中填入模型 API 地址和模型名')
   const endpoint = modelEndpoint(settings.apiBase)
+  const readGuide=z.object({name:z.enum(guideNames),offset:z.number().int().min(0).max(50000).default(0)})
+  const legacyLayers=z.object({ids:z.array(z.string().uuid()).max(80).optional()})
+  const legacyProps=z.object({id:z.string().uuid(),props:z.object({text:z.string().optional(),start:z.number().optional(),duration:z.number().optional(),x:z.number().optional(),y:z.number().optional(),size:z.number().optional(),color:z.string().optional(),volume:z.number().optional(),speed:z.number().optional(),scale:z.number().optional()}).strict()})
+  const legacyTranscript=z.object({from:z.number().min(0).optional(),to:z.number().min(0).optional(),assets:z.array(z.string().uuid()).max(24).optional(),contains:z.string().max(80).optional()})
   const tools = [
+    withSchema('read_editorial_guide','读取原版剪辑手册，返回 next 时可传 offset 继续。',readGuide),
+    withSchema('get_layers','读取当前时间线与锁轨状态，或用 ids 查找具体元素。',legacyLayers),
+    withSchema('set_props','修改一个已有元素的明确属性，先 get_layers 查 ID；不支持的字段会报错。',legacyProps),
+    withSchema('get_transcript','读已有转录。无 assets 时给成片时间；指定 assets 时给原片时间。不自动识别或推测字级时间。',legacyTranscript),
     withSchema('search_assets', '按名称或台词搜索工程素材（包括未上轨素材），返回原片时间、行号，不返回路径。空查询列素材。', z.object({ query:z.string().max(100) })),
     withSchema('check_timing', '检查花字起点与最近字幕句首、音效起点的时间差，只报告秒差，不代表字级对齐。',z.object({})),
     withSchema('read_timeline', '读取当前工程时间线、选中元素和轨道锁定状态。', z.object({})),
@@ -99,13 +109,15 @@ export async function runAgent(options: {
   if(options.composed && settings.allowFrames) tools.push(withSchema('inspect_composition','检查已应用本轮编辑的合成帧，含滤镜、花字、字幕和实际画布。用于检查排版。',readFrame))
   const caps=options.capabilities
   if(caps)tools.push(withSchema('run_capability','执行媒体能力；本地优先，external=true 只在用户指定用适配器时使用，外部调用每次单独确认。start/duration 为原片秒数。新素材不自动上轨。可用本地：'+caps.local.map(id=>id+'='+ (native[id]?.[1]??deriveCaps[id]??projectTools[id]??names[Number(id.slice(3))-1])).join('；')+'。可用外部：'+caps.external.map(id=>id+'='+names[Number(id.slice(3))-1]).join('；'),capRequest))
+  if(options.composed && settings.allowFrames)tools.push(withSchema('look_at_result','查看某个成片时点的真实合成帧（含字幕、叠画），time 为成片秒数。',readFrame))
+  const prompt=assemblePrompts({context,summary:summarize(options.project,context),title:options.project.title,allowFrames:settings.allowFrames,tools:tools.map(t=>t.function.name),baseline:system})
   let project = options.project
   let edits = 0
   let images = 0
   const messages: Message[] = [
-    { role: 'system', content: system },
+    { role: 'system', content: prompt.system },
     ...context.history.map(({ role, content }) => ({ role, content })),
-    { role: 'user', content: `${context.prompt}\n\n当前工程上下文（秒）\n${JSON.stringify(summarize(project, context))}` },
+    { role: 'user', content: prompt.turn },
   ]
   for (let step = 0; step < 12; step++) {
     signal.throwIfAborted()
@@ -128,13 +140,30 @@ export async function runAgent(options: {
       let content: unknown
       try {
         const input: unknown = JSON.parse(call.function.arguments)
-        if(name==='run_capability' && caps){
+        if(name==='read_editorial_guide'){
+          const q=readGuide.parse(input);content=guidePage(q.name,q.offset)
+        }else if(name==='get_layers'){
+          const {ids}=legacyLayers.parse(input)
+          content=ids?{locked:project.locked,elements:[...clipLayout(project),...project.effects,...project.sounds,...(project.layers??[])].filter(e=>ids.includes(e.id))}:summarize(project,context)
+        }else if(name==='set_props'){
+          const {id,props}=legacyProps.parse(input)
+          const target=project.clips.some(e=>e.id===id)?'edit_clip':project.effects.some(e=>e.id===id)?'edit_effect':project.sounds.some(e=>e.id===id)?'edit_sound':project.layers?.some(e=>e.id===id)?'edit_layer':null
+          if(!target||!Object.keys(props).length)throw Error('找不到元素或没有指定属性')
+          const safe=commands[target].strict().parse({id,...props})
+          project=applyCommand(project,target,safe);edits++;content={ok:true,id,...props}
+        }else if(name==='get_transcript'){
+          const {assets,from=0,to=86400,contains}=legacyTranscript.parse(input)
+          if(to<=from)throw Error('结束时间须晚于起点')
+          const lines=assets?project.assets.filter(a=>assets.includes(a.id)).flatMap(a=>a.transcript.map(line=>({...line,assetId:a.id}))):timelineTranscript(project)
+          const found=lines.filter(l=>l.end>from&&l.start<to&&(!contains||l.text.includes(contains)))
+          content={clock:assets?'原片':'成片',matches:found.slice(0,100),truncated:found.length>100}
+        }else if(name==='run_capability' && caps){
           const q=capRequest.parse(input)
           if(!(q.external?caps.external:caps.local).includes(q.id))throw Error('该执行通道未配置')
           const result=await caps.invoke(q,project)
           const next=attachCapabilityResult(project,result);if(next!==project)edits++;project=next
           content={report:q.id==='cap09'?'片段声纹已在本机提取；不上传向量。':result.report.slice(0,8000),assetId:result.asset?.id}
-        }else if(name==='inspect_composition' && options.composed && settings.allowFrames){
+        }else if((name==='inspect_composition'||name==='look_at_result') && options.composed && settings.allowFrames){
           const {time}=readFrame.parse(input)
           if(images>=4) throw new Error('本轮取帧上限')
           inspected.push({time,url:await options.composed(project,time,signal)})
@@ -190,6 +219,7 @@ export async function runAgent(options: {
         } else {
           throw new Error('没有这个工具')
         }
+        options.onToolSuccess?.(name)
       } catch (error) {
         signal.throwIfAborted()
         content = { error: error instanceof Error ? error.message : '操作失败' }

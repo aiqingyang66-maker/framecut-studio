@@ -11,6 +11,7 @@ export function Settings({ api, onClose, onSaved }: { api: Bridge; onClose: () =
   const [hasKey, setHasKey] = useState(false)
   const [key, setKey] = useState('')
   const [clear, setClear] = useState(false)
+  const [checking,C]=useState(false),[promptResult,R]=useState('')
   const [probe,P]=useState('')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(true)
@@ -52,6 +53,7 @@ export function Settings({ api, onClose, onSaved }: { api: Bridge; onClose: () =
       {hasKey && <label className="modal-check"><input type="checkbox" checked={clear} onChange={(e) => setClear(e.target.checked)}/> 清除已保存的密钥</label>}
       <label className="modal-check"><input type="checkbox" checked={data.allowFrames} onChange={(e) => change('allowFrames', e.target.checked)}/>
         允许将相关视频截图发送给模型</label>
+      <button type="button" className="btn" disabled={checking||saving} onClick={async()=>{C(true);R('');try{R(await api.promptCheck())}catch(e){R(String(e))}finally{C(false)}}}>{checking?'正在验证…':'验证已保存模型的提示词调用'}</button><p role="status">{promptResult}</p>
       <h3>本地能力工作台</h3><button className="btn" type="button" onClick={()=>void api.capPaths().then(paths=>setData(old=>({...old,...paths}))).catch(e=>setError(String(e)))}>识别本机已安装模型路径</button><label>Python 程序（留空使用 PATH）<input placeholder="python.exe 的绝对路径" value={data.pythonExe??''} onChange={e=>change('pythonExe',e.target.value)}/></label>
       <label>本地模型目录<input placeholder="包含 face / speaker 等模型子目录" value={data.modelsDir??''} onChange={e=>change('modelsDir',e.target.value)}/></label>
       <h3>外部能力适配器（可选，默认关闭）</h3><label>本机接口基址<input placeholder="http://127.0.0.1:端口" value={data.workerUrl??''} onChange={e=>{change('workerUrl',e.target.value);P('')}}/></label>

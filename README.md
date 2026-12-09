@@ -34,3 +34,5 @@ V1 是顺序视频主轨；V2、V3 是可叠加的视频轨；A1、A2 可放配�
 扩展功能、使用示例、已知缺口和验证范围见 [功能对照表](CAPABILITY-PARITY.md)。
 
 本地 AI 工作台、依赖和可选外部接口见 [能力接入指南](AI-INTEGRATION.md)，逐项状态见 [47 项覆盖清单](AI-COVERAGE.md)。
+
+[原版恢复提示词的运行位置与真实模型自检](PROMPT-INTEGRATION.md)
