@@ -10,6 +10,7 @@ import { zoomAt, looks, canvasSize, clipLayout, cueLength, fps, projectDuration,
 
 const runFile = promisify(execFile)
 const videoExtensions = new Set(['.mp4', '.mov', '.mkv', '.webm', '.m4v', '.avi', '.mts'])
+export const audioExt=['wav','mp3','m4a','aac','flac','ogg','opus']
 let filterFileOption: Promise<string> | undefined
 export const mediaTool = async (cmd: string, args: string[], timeout = 30_000, signal?: AbortSignal) => {
   try {
@@ -30,7 +31,8 @@ export async function checkVideoPath(path: string) {
 }
 
 export async function inspectMedia(path: string): Promise<Asset> {
-  await checkVideoPath(path)
+  const audioFile=audioExt.includes(extname(path).slice(1).toLowerCase())
+  if(audioFile){if(!isAbsolute(path)||!(await stat(path)).isFile())throw new Error('无效音频路径')}else await checkVideoPath(path)
   const { stdout } = await mediaTool('ffprobe', [
     '-v', 'error', '-protocol_whitelist', 'file', '-show_entries', 'stream=codec_type,duration:format=duration', '-of', 'json', path,
   ])
@@ -39,12 +41,12 @@ export async function inspectMedia(path: string): Promise<Asset> {
     format?: { duration?: string }
   }
   const video = data.streams?.find((stream) => stream.codec_type === 'video')
-  const duration = Number(video?.duration ?? data.format?.duration)
-  if (!video || !Number.isFinite(duration) || duration < 1 / fps || duration > 86_400) {
+  const duration = Number((!audioFile && video?.duration) || data.format?.duration)
+  if ((audioFile?!data.streams?.some(s=>s.codec_type==='audio'):!video) || !Number.isFinite(duration) || duration < 1 / fps || duration > 86_400) {
     throw new Error('这个文件没有可用的视频流或时长')
   }
   return {
-    id: crypto.randomUUID(), name: basename(path), path, duration, hasAudio: data.streams!.some((s) => s.codec_type === 'audio'),
+    ...(audioFile?{kind:'audio' as const}:{}), id: crypto.randomUUID(), name: basename(path), path, duration, hasAudio: data.streams!.some((s) => s.codec_type === 'audio'),
     transcript: [],
   }
 }
@@ -100,22 +102,24 @@ export async function makeSounds(directory: string) {
   }
 }
 
-function cameraFilter(c:ReturnType<typeof clipLayout>[number],width:number,height:number,at?:number){
+function cameraFilter(c:ReturnType<typeof clipLayout>[number],width:number,height:number,at?:number,rate=fps){
   const a=c.zoomStart??1,b=c.zoomEnd??1
   if(a===1&&b===1)return 'null'
   const z=at===undefined?`${a}+(${b}-${a})*on/${Math.max(1,c.frames-1)}`:String(zoomAt(c,at))
-  return `zoompan=z='${z}':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s=${width}x${height}:fps=${fps}`
+  return `zoompan=z='${z}':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s=${width}x${height}:fps=${rate}`
 }
 
 export async function exportMovie(
   project: Project, output: string, soundsDirectory: string, signal: AbortSignal, progress: (fraction: number) => void,
 ) {
   const clips = clipLayout(project)
-  if (!clips.length) throw new Error('先把视频添加到时间线')
-  const { width, height } = canvasSize(project)
-  const transcript = timelineTranscript(project)
   const duration = projectDuration(project)
-  const total = Math.round(duration * fps)
+  if (!duration) throw new Error('时间线为空')
+  const {height:h,rate}=project.delivery??{height:720,rate:30}
+  const width=project.aspect==='16:9'?h*16/9:h,height=project.aspect==='16:9'?h:h*16/9
+  const transcript = timelineTranscript(project)
+  const baseRate=Math.max(fps,rate)
+  const total = Math.max(1,Math.round(duration*rate))
   const overlays = clips.some(c=>c.transition && c.transition!=='cut') || project.effects.some((effect) => effect.start < duration) || (project.captions && transcript.length > 0)
   const assets = new Map(project.assets.map((asset) => [asset.id, asset]))
   const cues = project.sounds.filter((cue) => cue.volume > 0 && cue.start < duration)
@@ -125,31 +129,55 @@ export async function exportMovie(
     const args = ['-hide_banner', '-v', 'warning', '-nostdin', '-y', '-progress', 'pipe:1', '-filter_complex_threads', '1']
     const filters: string[] = []
     const firstClip = overlays ? 1 : 0
-    if (overlays) args.push('-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'png', '-i', 'pipe:0')
+    if (overlays) args.push('-f', 'image2pipe', '-framerate', String(rate), '-c:v', 'png', '-i', 'pipe:0')
     for (const [index, clip] of clips.entries()) {
       const asset = assets.get(clip.assetId)!
       await checkVideoPath(asset.path)
       const input = index + firstClip
-      const clipTime = clip.frames / fps
+      const count=Math.max(1,Math.round(clip.end*baseRate)-Math.round(clip.start*baseRate)), clipTime=count/baseRate
       args.push('-ss', clip.from.toFixed(6), '-t', (clip.to - clip.from).toFixed(6), '-protocol_whitelist', 'file', '-i', asset.path)
       filters.push(
-        `[${input}:v:0]setpts=(PTS-STARTPTS)/${clip.speed},fps=${fps},scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,tpad=stop_mode=clone:stop_duration=1,trim=end_frame=${clip.frames},${looks[clip.look ?? 'original'][2]},${cameraFilter(clip,width,height)},format=yuv420p[v${index}]`,
+        `[${input}:v:0]setpts=(PTS-STARTPTS)/${clip.speed},fps=${baseRate},scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,tpad=stop_mode=clone:stop_duration=1,trim=end_frame=${count},${looks[clip.look ?? 'original'][2]},${cameraFilter({...clip,frames:count},width,height,undefined,baseRate)},format=yuv420p[v${index}]`,
       )
       filters.push(asset.hasAudio
         ? `[${input}:a:0]asetpts=PTS-STARTPTS,atempo=${clip.speed},aresample=48000,aformat=channel_layouts=stereo,volume=${clip.volume},apad,atrim=duration=${clipTime}[a${index}]`
         : `anullsrc=r=48000:cl=stereo,atrim=duration=${clipTime}[a${index}]`)
     }
-    const joins = clips.map((_, index) => `[v${index}][a${index}]`).join('')
-    filters.push(`${joins}concat=n=${clips.length}:v=1:a=1[basev][basea]`)
-    if (overlays) filters.push('[basev][0:v]overlay=shortest=1[outv]')
-    for (const [index, cue] of cues.entries()) {
-      args.push('-i', join(soundsDirectory, `${cue.preset}.wav`))
-      filters.push(`[${firstClip + clips.length + index}:a]aformat=sample_rates=48000:channel_layouts=stereo,volume=${cue.volume},adelay=${Math.round(cue.start * 48000)}S:all=1[s${index}]`)
+    const end=clips.at(-1)?.end??0
+    let segments=clips.map((_,i)=>`[v${i}][a${i}]`)
+    const extraFrames=Math.round(duration*baseRate)-Math.round(end*baseRate)
+    if(extraFrames>0 || !segments.length){
+      const d=Math.max(1,extraFrames)/baseRate
+      filters.push(`color=black:s=${width}x${height}:r=${baseRate},trim=end_frame=${Math.max(1,extraFrames)}[tailv]`,`anullsrc=r=48000:cl=stereo,atrim=duration=${d}[taila]`)
+      segments.push('[tailv][taila]')
     }
-    if (cues.length) {
-      const labels = cues.map((_, index) => `[s${index}]`).join('')
-      filters.push(`[basea]${labels}amix=inputs=${cues.length + 1}:duration=first:normalize=0,alimiter=limit=0.96:level=0:latency=1[outa]`)
+    filters.push(`${segments.join('')}concat=n=${segments.length}:v=1:a=1[basev][basea]`)
+    filters.push(`[basev]fps=${rate}[cadence]`)
+    let base='cadence',input=firstClip+clips.length
+    const mix:string[]=[]
+    const layers=[...(project.layers??[])].sort((a,b)=>a.track.localeCompare(b.track))
+    for(const [i,l] of layers.entries()){
+      const a=assets.get(l.assetId)!,len=l.to-l.from
+      args.push('-ss',String(l.from),'-t',String(len),'-protocol_whitelist','file','-i',a.path)
+      if(l.track.startsWith('v')){
+        const w=Math.max(2,Math.round(width*l.scale/2)*2),h=Math.max(2,Math.round(height*l.scale/2)*2)
+        const x=Math.round(Math.min(l.x,1-l.scale)*width),y=Math.round(Math.min(l.y,1-l.scale)*height)
+        filters.push(`[${input}:v:0]fps=${rate},scale=${w}:${h}:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2,setsar=1,setpts=PTS-STARTPTS+${l.start}/TB[pip${i}]`,
+          `[${base}][pip${i}]overlay=${x}:${y}:eof_action=pass:repeatlast=0:enable='gte(t,${l.start})*lt(t,${l.start+len})'[layer${i}]`)
+        base='layer'+i
+      }
+      if(l.volume>0 && a.hasAudio){
+        filters.push(`[${input}:a:0]asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume=${l.volume},adelay=${Math.round(l.start*48000)}S:all=1[la${i}]`);mix.push(`[la${i}]`)
+      }
+      input++
     }
+    if(overlays){filters.push(`[0:v]scale=${width}:${height},format=rgba[decoration]`,`[${base}][decoration]overlay=shortest=1[outv]`);base='outv'}
+    for(const [i,cue] of cues.entries()){
+      args.push('-i',join(soundsDirectory,`${cue.preset}.wav`))
+      filters.push(`[${input++}:a]aformat=sample_rates=48000:channel_layouts=stereo,volume=${cue.volume},adelay=${Math.round(cue.start*48000)}S:all=1[s${i}]`)
+      mix.push(`[s${i}]`)
+    }
+    if(mix.length)filters.push(`[basea]${mix.join('')}amix=inputs=${mix.length+1}:duration=first:normalize=0,alimiter=limit=0.96:level=0:latency=1[outa]`)
     const graph = join(workspace, 'compose.txt')
     await writeFile(graph, filters.join(';\n'), 'utf8')
     filterFileOption ??= mediaTool('ffmpeg', ['-version']).then(({ stdout }) => {
@@ -159,8 +187,8 @@ export async function exportMovie(
       filterFileOption = undefined
       throw error
     })
-    args.push(await filterFileOption, graph, '-map', overlays ? '[outv]' : '[basev]',
-      '-map', cues.length ? '[outa]' : '[basea]', '-frames:v', String(total), '-t', String(duration), '-c:v',
+    args.push(await filterFileOption, graph, '-map', `[${base}]`,
+      '-map', mix.length ? '[outa]' : '[basea]', '-frames:v', String(total), '-t', String(total/rate), '-r',String(rate), '-c:v',
       'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k',
       '-movflags', '+faststart', partial)
     signal.throwIfAborted()
@@ -190,7 +218,7 @@ export async function exportMovie(
         for (let index = 0; index < total; index++) {
           signal.throwIfAborted()
           if (child.exitCode !== null || child.stdin.destroyed) return
-          const svg = overlaySvg(project, transcript, index / fps)
+          const svg = overlaySvg(project, transcript, index / rate)
           if (svg !== lastSvg) {
             png = new Resvg(svg, { font: { defaultFontFamily: 'Microsoft YaHei' } }).render().asPng()
             lastSvg = svg
@@ -274,14 +302,24 @@ export async function scanAudio(path:string,from:number,duration:number,signal:A
 export async function compositionFrame(project:Project,time:number,signal:AbortSignal){
   time=Math.floor(time*fps+1e-6)/fps
   const clip=clipLayout(project).find(c=>time>=c.start && time<c.end)
-  if(!clip) throw new Error('此时点无视频')
-  const a=project.assets.find(a=>a.id===clip.assetId)!
+  if(time<0||time>=projectDuration(project))throw new Error('此时点超出时间线')
   const {width,height}=canvasSize(project)
-  const sec=Math.min(clip.to-.001,clip.from+(time-clip.start)*clip.speed)
-  const {stdout}=await mediaTool('ffmpeg',['-v','error','-nostdin','-ss',String(Math.max(0,sec)),'-protocol_whitelist','file','-i',a.path,'-map','0:v:0','-frames:v','1','-vf',
-    `scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,${looks[clip.look??'original'][2]},${cameraFilter(clip,width,height,Math.round((time-clip.start)*fps))}`,'-f','image2pipe','-vcodec','mjpeg','-'],30000,signal)
-  if(!stdout.length) throw new Error('未提取到成片画面')
-  const svg=overlaySvg(project,timelineTranscript(project),time).replace(/(<svg[^>]*>)/, `$1<image href="data:image/jpeg;base64,${stdout.toString('base64')}" width="${width}" height="${height}"/>`)
+  let images='<rect width="100%" height="100%" fill="black"/>'
+  async function image(path:string,sec:number,w:number,h:number,x:number,y:number,filters='null'){
+    const {stdout}=await mediaTool('ffmpeg',['-v','error','-nostdin','-ss',String(Math.max(0,sec)),'-protocol_whitelist','file','-i',path,'-map','0:v:0','-frames:v','1','-vf',
+      `scale=${w}:${h}:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2,${filters}`,'-f','image2pipe','-vcodec','mjpeg','-'],30000,signal)
+    if(!stdout.length)throw new Error('未提取到画面')
+    images+=`<image href="data:image/jpeg;base64,${stdout.toString('base64')}" x="${x}" y="${y}" width="${w}" height="${h}"/>`
+  }
+  if(clip){
+    const a=project.assets.find(a=>a.id===clip.assetId)!
+    await image(a.path,Math.min(clip.to-.001,clip.from+(time-clip.start)*clip.speed),width,height,0,0,
+      looks[clip.look??'original'][2]+','+cameraFilter(clip,width,height,Math.round((time-clip.start)*fps)))
+  }
+  for(const l of (project.layers??[]).filter(l=>l.track.startsWith('v')&&time>=l.start&&time<l.start+l.to-l.from).sort((a,b)=>a.track.localeCompare(b.track))){
+    await image(project.assets.find(a=>a.id===l.assetId)!.path,l.from+time-l.start,Math.max(2,Math.round(width*l.scale/2)*2),Math.max(2,Math.round(height*l.scale/2)*2),Math.round(width*Math.min(l.x,1-l.scale)),Math.round(height*Math.min(l.y,1-l.scale)))
+  }
+  const svg=overlaySvg(project,timelineTranscript(project),time).replace(/(<svg[^>]*>)/,(_,open)=>open+images)
   return 'data:image/png;base64,'+new Resvg(svg,{fitTo:{mode:'width',value:Math.min(640,width)},font:{defaultFontFamily:'Microsoft YaHei'}}).render().asPng().toString('base64')
 }
 

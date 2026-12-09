@@ -13,7 +13,7 @@ export const defaultSettings: Settings = {
   apiBase: '', model: '', allowFrames: false, whisperExe: '', whisperModel: '',
 }
 export const selectionSchema = z.object({
-  track: z.enum(['video', 'effects', 'sound']),
+  track: z.enum(['video', 'effects', 'sound','v2','v3','a1','a2']),
   id: z.string().uuid(),
 })
 export type Selection = z.infer<typeof selectionSchema>

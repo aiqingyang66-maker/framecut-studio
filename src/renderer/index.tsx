@@ -7,7 +7,7 @@ import {
 } from 'lucide-react'
 import type { Bridge, Selection } from '../shared/bridge'
 import {
-  transitions, looks, applyCommand, clamp, clipAt, clipLayout, frame, fps, freshProject, projectDuration, readProject,
+  layerTracks,isLayerTrack,type LayerTrack,transitions, looks, applyCommand, clamp, clipAt, clipLayout, frame, fps, freshProject, projectDuration, readProject,
   type Asset, type CommandName, type Project, type Track,
 } from '../shared/project'
 import { Inspector } from './Inspector'
@@ -185,6 +185,13 @@ function App() {
     }
     if (result.errors.length) setNotice({ text: result.errors.join('\n'), error: true })
   })
+  const appendLayer=(asset:Asset,track:LayerTrack)=>{
+    if(active.current)return
+    try{
+      const next=applyCommand(project,'insert_layer',{assetId:asset.id,track,start:frame(time)})
+      commit(next);setSelection({track,id:next.layers!.at(-1)!.id})
+    }catch(error){fail(error)}
+  }
   const appendClip = (asset: Asset) => {
     if (active.current) return
     try {
@@ -239,12 +246,13 @@ function App() {
     })
   }
   const split = () => {
+    if(selection && isLayerTrack(selection.track)){command('split_layer',{id:selection.id,time});return}
     const target = clip ?? clipAt(project, time)
     if (target) command('split_clip', { id: target.id, time })
   }
   const remove = () => {
     if (!selection) return
-    const names = { video: 'delete_clip', effects: 'delete_effect', sound: 'delete_sound' } as const
+    const names = { v2:'delete_layer',v3:'delete_layer',a1:'delete_layer',a2:'delete_layer',video: 'delete_clip', effects: 'delete_effect', sound: 'delete_sound' } as const
     command(names[selection.track], { id: selection.id })
     if (!project.locked.includes(selection.track)) setSelection(null)
   }
@@ -253,6 +261,7 @@ function App() {
     commit({ ...project, locked: project.locked.includes(track) ? project.locked.filter((item) => item !== track) : [...project.locked, track] })
   }
   const place = (target: Selection, seconds: number) => {
+    if(isLayerTrack(target.track)){const l=project.layers?.find(l=>l.id===target.id);if(l)command('edit_layer',{id:l.id,start:Math.max(0,frame(l.start+seconds))});return}
     if (target.track === 'video') return
     const items = target.track === 'effects' ? project.effects : project.sounds
     const item = items.find((item) => item.id === target.id)
@@ -323,7 +332,7 @@ function App() {
         <button className="header-chip" title="使用帮助" onClick={()=>setInfo('使用帮助')}>?</button>
         <button className="icon-btn" title="设置" disabled={Boolean(busy)} onClick={() => setShowSettings(true)}><Settings2 size={17}/></button>
       </div>
-      <button className="btn primary export-btn" disabled={Boolean(busy) || !duration} onClick={exportFile}><ArrowDownToLine size={16}/> 导出</button>
+      <button className="btn primary export-btn" disabled={Boolean(busy) || !duration} onClick={()=>setInfo('导出设置')}><ArrowDownToLine size={16}/> 导出</button>
     </header>
 
     <div className="workspace">
@@ -348,16 +357,17 @@ function App() {
       </section>}
         {tab==='素材' &&         <section className="media-library" aria-label="素材库">
           <header className="panel-bar"><span><Film size={15}/> 素材库</span><ChevronDown size={14}/></header>
-          <div className="media-tools"><button className="btn import-btn" disabled={Boolean(busy)} onClick={importVideo}><Plus size={16}/> 导入视频</button></div>
+          <div className="media-tools"><button className="btn import-btn" disabled={Boolean(busy)} onClick={importVideo}><Plus size={16}/> 导入视频 / 音频</button></div>
           <div className="assets">
             {!project.assets.length && <p className="library-empty">导入视频后，点素材旁的加号放入时间线。</p>}
             {project.assets.map((asset) => <div key={asset.id} className={`asset ${asset.id === assetId ? 'active' : ''}`}>
               <button className="asset-select" title={asset.name} onClick={() => setAssetId(asset.id)}><span className="asset-icon"><Film size={16}/></span>
                 <span className="asset-info"><strong>{asset.name}</strong><small>{timecode(asset.duration)}{asset.transcript.length > 0 && ' · 有台词'}</small></span></button>
-              <button className="icon-btn" title="添加到时间线" disabled={Boolean(busy)} onClick={() => appendClip(asset)}><Plus size={16}/></button>
+              <button className="icon-btn" title="添加到时间线" disabled={Boolean(busy)} onClick={() => asset.kind==='audio'?appendLayer(asset,'a1'):appendClip(asset)}><Plus size={16}/></button>
             </div>)}
           </div>
           {selectedAsset && <div className="asset-tools">
+            {layerTracks.map(t=><button className="btn" key={t} disabled={!!busy||project.locked.includes(t)||(t.startsWith('v')?selectedAsset.kind==='audio':!selectedAsset.hasAudio)} onClick={()=>appendLayer(selectedAsset,t)}>＋{t.toUpperCase()}</button>)}
             <button className="btn" title="导入该素材的 SRT 或 VTT" disabled={Boolean(busy)} onClick={() => subtitles(false)}><Captions size={14}/> 字幕</button>
             <button className="btn" title="本地转录该素材" disabled={Boolean(busy)} onClick={() => subtitles(true)}><Mic size={14}/> 转录</button>
             <select aria-label="本地素材处理" title="生成新素材，不修改原片" value="" disabled={Boolean(busy)} onChange={e=>derive(e.target.value as ProcessMode)}>
@@ -402,7 +412,7 @@ function App() {
       <span className="foot-right">Windows 桌面版 · v0.1.0</span>
     </footer>
     {info && <div className="modal-backdrop" onClick={()=>setInfo('')}><section role="dialog" aria-label={info} className="quick-panel" onClick={e=>e.stopPropagation()}><header><strong>{info}</strong><button className="icon-btn" onClick={()=>setInfo('')}>×</button></header>
-      {info==='工程菜单'?<div>{[['新建',newProject],['打开',open],['保存',()=>save()],['另存为',()=>save(true)]].map(([n,fn])=><button key={String(n)} disabled={!!busy} className="btn" onClick={()=>{setInfo('');(fn as ()=>void)()}}>{String(n)}</button>)}</div>:<p>{info==='历史'?'可撤销 '+history.past.length+' 步，可重做 '+history.future.length+' 步。':info==='版本'?'FrameCut Studio · v0.1.0':info==='任务'?jobStatus||'当前没有运行中的任务。':info==='报告'?`工程包含 ${project.assets.length} 个素材、${project.clips.length} 个视频片段；时长 ${timecode(duration)}。`:'从素材标签导入视频，再点击加号放入时间线。选中片段可编辑属性或让 AI 协助。'}</p>}</section></div>}
+      {info==='导出设置'?<div className="delivery"><label>输出分辨率<select aria-label="输出分辨率" value={project.delivery?.height??720} onChange={e=>commit({...project,delivery:{rate:project.delivery?.rate??30,height:Number(e.target.value) as 720|1080|2160}})}>{[720,1080,2160].map(n=><option key={n} value={n}>{n}p</option>)}</select></label><label>输出帧率<select aria-label="输出帧率" value={project.delivery?.rate??30} onChange={e=>commit({...project,delivery:{height:project.delivery?.height??720,rate:Number(e.target.value) as 24|25|30|50|60}})}>{[24,25,30,50,60].map(n=><option key={n}>{n}</option>)}</select></label><button className="btn primary" onClick={()=>{setInfo('');exportFile()}}>开始导出</button></div>:info==='工程菜单'?<div>{[['新建',newProject],['打开',open],['保存',()=>save()],['另存为',()=>save(true)]].map(([n,fn])=><button key={String(n)} disabled={!!busy} className="btn" onClick={()=>{setInfo('');(fn as ()=>void)()}}>{String(n)}</button>)}</div>:<p>{info==='历史'?'可撤销 '+history.past.length+' 步，可重做 '+history.future.length+' 步。':info==='版本'?'FrameCut Studio · v0.1.0':info==='任务'?jobStatus||'当前没有运行中的任务。':info==='报告'?`工程包含 ${project.assets.length} 个素材、${project.clips.length} 个视频片段；时长 ${timecode(duration)}。`:'从素材标签导入视频，再点击加号放入时间线。选中片段可编辑属性或让 AI 协助。'}</p>}</section></div>}
     {notice && <div role={notice.error ? 'alert' : 'status'} className={`toast ${notice.error ? 'error' : ''}`}>{notice.error ? <CircleAlert size={17}/> : <Check size={17}/>}<span>{notice.text}</span></div>}
     {showSettings && <Settings api={api} onClose={() => setShowSettings(false)} onSaved={() => {
       setShowSettings(false); refreshSettings(); setNotice({ text: '设置已保存' })

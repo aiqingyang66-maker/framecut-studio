@@ -11,6 +11,9 @@ const readTranscript = z.object({ from: z.number().min(0), to: z.number().min(0)
 const readFrame = z.object({ time: z.number().min(0) })
 
 const descriptions = {
+  insert_layer:'添加工程素材到v2/v3叠画或a1/a2音轨。start为成片起点。',
+  edit_layer:'修改叠轨起点、源入出点、音量或画中画左上角x/y和scale比例。',
+  split_layer:'在成片time秒切开选中的叠轨片段。',delete_layer:'删除选中的叠轨片段。',
   insert_clip: '把工程素材按ID追加到主轨，从search_assets获取ID。',
   glossary_rule:'添加工程专名规则；from为原台词写法，to为正确写法，空字符串删除规则。',
   apply_glossary:'用已保存的规则校对整个工程的转录，仅在用户要求全工程校对时使用。',
@@ -42,7 +45,7 @@ function summarize(project: Project, context: AiContext) {
   return {
     time: context.time, selection: context.selection, duration: projectDuration(project),
     glossary:project.glossary??[], aspect: project.aspect, locked: project.locked, captions: project.captions,
-    clips: trimmed(clipLayout(project)), effects: trimmed(project.effects), sounds: trimmed(project.sounds),
+    mediaLayers:trimmed(project.layers??[]),delivery:project.delivery,clips: trimmed(clipLayout(project)), effects: trimmed(project.effects), sounds: trimmed(project.sounds),
   }
 }
 

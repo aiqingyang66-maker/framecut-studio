@@ -29,12 +29,15 @@ export function Timeline(props: {
     })) },
     { track: 'captions', name: '字幕', icon: Captions, blocks: project.captions ? timelineTranscript(project)
       .map((line, index) => ({ ...line, id: String(index), name: line.text })) : [] },
-    { track: 'video', name: '视频', icon: Film, blocks: clipLayout(project)
+    ...(['v3','v2','a1','a2'] as const).map(track=>({track,name:track.toUpperCase(),icon:track.startsWith('v')?Film:Volume2,blocks:(project.layers??[]).filter(l=>l.track===track).map(l=>({id:l.id,name:assets.get(l.assetId)??'素材',start:l.start,end:l.start+l.to-l.from}))})),
+    { track: 'video', name: 'V1', icon: Film, blocks: clipLayout(project)
       .map((clip) => ({ ...clip, name: assets.get(clip.assetId) ?? '素材' })) },
     { track: 'sound', name: '音效', icon: Volume2, blocks: project.sounds.map((cue) => ({
       id: cue.id, name: cueNames[cue.preset], start: cue.start, end: cue.start + cueLength[cue.preset],
     })) },
   ]
+  rows.sort((a,b)=>['effects','captions','v3','v2','video','a1','a2','sound'].indexOf(a.track)-['effects','captions','v3','v2','video','a1','a2','sound'].indexOf(b.track))
+  const heads=useRef<HTMLDivElement>(null)
   const snapPointer = (event: PointerEvent<HTMLDivElement>) => {
     const start = event.currentTarget.getBoundingClientRect().left
     props.seek(frame(clamp((event.clientX - start) / px, 0, duration)))
@@ -64,7 +67,7 @@ export function Timeline(props: {
       </div>
     </header>
     <div className="track-body">
-      <div className="track-headers"><div className="ruler-label">时间码</div>
+      <div className="track-headers" ref={heads}><div className="ruler-label">时间码</div>
         {rows.map(({ track, name, icon: Icon }) => <div key={track} className={`track-head track-${track}`}>
           <span><Icon size={15}/>{name}</span>
           <button className={`icon-btn ${project.locked.includes(track) ? 'active' : ''}`} disabled={props.busy}
@@ -73,8 +76,8 @@ export function Timeline(props: {
           </button>
         </div>)}
       </div>
-      <div className="track-scroll">
-        <div className="track-content" style={{ width: totalWidth, minWidth: '100%', '--grid': `${step * px}px` } as React.CSSProperties}
+      <div className="track-scroll" onScroll={e=>{if(heads.current)heads.current.scrollTop=e.currentTarget.scrollTop}}>
+        <div className="track-content" style={{ height:24+36*rows.length,width: totalWidth, minWidth: '100%', '--grid': `${step * px}px` } as React.CSSProperties}
           onPointerDown={(e) => { if (e.button === 0) { e.currentTarget.setPointerCapture(e.pointerId); snapPointer(e) } }}
           onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) snapPointer(e) }}>
           <div className="ruler">{ruler.map((at) => <span key={at} style={{ left: at * px }}>{timecode(at, step < 1)}</span>)}</div>

@@ -2,19 +2,19 @@ import { app, BrowserWindow, dialog, ipcMain, protocol, safeStorage, type OpenDi
 import { createReadStream } from 'node:fs'
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, extname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, relative, extname, isAbsolute, join, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { z } from 'zod'
 import { processLabels, processModes, aiContextSchema, defaultSettings, settingsSchema, type Settings, type UiEvent } from '../shared/bridge'
 import { clipAt, assetSchema, parseSubtitles, readProject, type Asset } from '../shared/project'
 import { modelEndpoint, runAgent } from './agent'
-import { deriveMedia, scanAudio, compositionFrame, scanShots, checkVideoPath, exportMovie, grabFrame, inspectMedia, makeProxy, makeSounds, mediaTool } from './media'
+import { audioExt, deriveMedia, scanAudio, compositionFrame, scanShots, checkVideoPath, exportMovie, grabFrame, inspectMedia, makeProxy, makeSounds, mediaTool } from './media'
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'framecut-media', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true } },
 ])
 const supportedVideos = ['mp4', 'mov', 'mkv', 'webm', 'm4v', 'avi', 'mts']
-const videoFilter = { name: '视频', extensions: supportedVideos }
+const videoFilter = { name: '视频', extensions: [...supportedVideos,...audioExt] }
 let window: BrowserWindow
 let projectPath: string | null = null
 let soundsPath: string
@@ -24,7 +24,7 @@ const proxyPaths = new Map<string, string>()
 const jobs = new Map<string, AbortController>()
 const mimeTypes: Record<string, string> = {
   '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime',
-  '.webm': 'video/webm', '.mkv': 'video/x-matroska', '.wav': 'audio/wav',
+  '.webm': 'video/webm', '.mkv': 'video/x-matroska', '.wav': 'audio/wav','.mp3':'audio/mpeg','.m4a':'audio/mp4','.aac':'audio/aac','.ogg':'audio/ogg','.flac':'audio/flac','.opus':'audio/ogg',
 }
 
 function remember(asset: Asset) {
@@ -146,6 +146,7 @@ function registerHandlers() {
     const [file] = await openFile({ properties: ['openFile'], filters: [videoFilter] })
     if (!file) return null
     const asset = await inspectMedia(file)
+    if((asset.kind??"video")!==(previous.kind??"video"))throw new Error("替换素材类型不同")
     if (asset.duration + 1e-6 < previous.duration) throw new Error('替换素材比原视频短，可能导致已剪片段超出范围')
     const linked = { ...asset, id: previous.id, transcript: previous.transcript }
     const result = assetSchema.parse(linked)
@@ -210,7 +211,12 @@ function registerHandlers() {
     if ((await stat(path)).size > 100 * 1024 * 1024) throw new Error('工程文件过大')
     const project = readProject(JSON.parse((await readFile(path, 'utf8')).replace(/^\uFEFF/, '')))
     for (const asset of project.assets) {
-      if (!isAbsolute(asset.path) || !supportedVideos.includes(extname(asset.path).slice(1).toLowerCase())) {
+      if(!isAbsolute(asset.path)){
+        const local=resolve(dirname(path),asset.path),rel=relative(dirname(path),local)
+        if(!rel||rel.startsWith('..')||isAbsolute(rel))throw new Error('相对素材路径不能越出工程目录')
+        asset.path=local
+      }
+      if (!isAbsolute(asset.path) || ![...supportedVideos,...audioExt].includes(extname(asset.path).slice(1).toLowerCase())) {
         throw new Error('工程包含无效的视频路径')
       }
     }
@@ -232,7 +238,12 @@ function registerHandlers() {
       target = result.filePath
       if (extname(target).toLowerCase() !== '.json') target += '.framecut.json'
     }
-    await saveAtomic(target, JSON.stringify(project, null, 2))
+    const home=dirname(target)
+    const assets=project.assets.map(a=>{
+      const rel=relative(home,a.path)
+      return rel && !rel.startsWith('..') && !isAbsolute(rel)?{...a,path:rel.split('\\').join('/')}:a
+    })
+    await saveAtomic(target, JSON.stringify({...project,assets}, null, 2))
     projectPath = target
     return basename(target)
   })
@@ -290,9 +301,7 @@ function registerHandlers() {
       key: config.encryptedKey ? safeStorage.decryptString(Buffer.from(config.encryptedKey, 'base64')) : '',
       signal,
       composed: async (edited,time,s) => {
-        const clip=clipAt(edited,time)
-        const asset=edited.assets.find(a=>a.id===clip?.assetId)
-        if(!asset || assetPaths.get(asset.id)!==asset.path) throw new Error('素材未获准读取')
+        if(edited.assets.some(a=>assetPaths.get(a.id)!==a.path))throw new Error('素材未获准读取')
         return compositionFrame(edited,time,s)
       },
       audio: async (id,from,duration,s) => {

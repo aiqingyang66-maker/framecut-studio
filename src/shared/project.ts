@@ -11,6 +11,7 @@ export const transcriptSchema = z.object({
   start: seconds, end: seconds, text: z.string().trim().min(1).max(6000),
 }).refine((item) => item.end > item.start)
 export const assetSchema = z.object({
+  kind:z.enum(['video','audio']).optional(),
   id, path: z.string().min(1), name: z.string().min(1), duration: seconds, hasAudio: z.boolean(),
   transcript: z.array(transcriptSchema),
 })
@@ -38,9 +39,17 @@ const effectProps = {
 const soundProps = { start: seconds, preset: soundSchema, volume: z.number().min(0).max(1) }
 export const effectSchema = z.object({ id, ...effectProps })
 export const cueSchema = z.object({ id, ...soundProps })
-export const tracks = ['video', 'effects', 'sound', 'captions'] as const
+export const layerTracks=['v2','v3','a1','a2'] as const
+export type LayerTrack=typeof layerTracks[number]
+export const isLayerTrack=(s:string):s is LayerTrack=>layerTracks.some(t=>t===s)
+export const layerSchema=z.object({id,assetId:id,track:z.enum(layerTracks),start:seconds,from:seconds,to:seconds,
+  x:z.number().min(0).max(1),y:z.number().min(0).max(1),scale:z.number().min(.05).max(1),volume:z.number().min(0).max(1)})
+export type Layer=z.infer<typeof layerSchema>
+export const deliverySchema=z.object({height:z.union([z.literal(720),z.literal(1080),z.literal(2160)]),rate:z.union([z.literal(24),z.literal(25),z.literal(30),z.literal(50),z.literal(60)])})
+export const tracks = ['video', 'effects', 'sound', 'captions',...layerTracks] as const
 export const trackSchema = z.enum(tracks)
 export const projectSchema = z.object({
+  layers:z.array(layerSchema).max(1000).optional(),delivery:deliverySchema.optional(),
   glossary:z.array(z.object({from:z.string().trim().min(1).max(60),to:z.string().trim().min(1).max(60)})).max(100).optional(),
   version: z.literal(1), title: z.string().trim().min(1).max(120),
   aspect: z.enum(['16:9', '9:16']),
@@ -72,7 +81,7 @@ export function clipLayout(project: Project) {
 }
 
 export function projectDuration(project: Project) {
-  return clipLayout(project).at(-1)?.end ?? 0
+  return Math.max(clipLayout(project).at(-1)?.end ?? 0,...(project.layers??[]).map(l=>l.start+l.to-l.from))
 }
 
 export function timelineTranscript(project: Project): Transcript[] {
@@ -106,17 +115,30 @@ export function clipAt(project: Project, seconds: number) {
 export function readProject(value: unknown) {
   const project = projectSchema.parse(value)
   const assets = new Map(project.assets.map((asset) => [asset.id, asset]))
-  for (const collection of [project.assets, project.clips, project.effects, project.sounds]) {
+  for (const collection of [project.assets, project.clips, project.effects, project.sounds,project.layers??[]]) {
     if (new Set(collection.map((item) => item.id)).size !== collection.length) throw new Error('工程包含重复 ID')
   }
   for (const clip of project.clips) {
     const asset = assets.get(clip.assetId)
-    if (!asset || clip.to > asset.duration + 1e-6) throw new Error('视频片段超出素材范围')
+    if (!asset || asset.kind==='audio' || clip.to > asset.duration + 1e-6) throw new Error('视频片段超出素材范围')
+  }
+  for(const track of layerTracks){
+    let end=0
+    for(const l of (project.layers??[]).filter(l=>l.track===track).sort((a,b)=>a.start-b.start)){
+      const a=assets.get(l.assetId)
+      if(!a || l.to>a.duration+1e-6 || l.to-l.from<1/fps-1e-6 || l.start+l.to-l.from>86400)throw new Error('轨道片段超出素材范围')
+      if(track.startsWith('v')?a.kind==='audio':!a.hasAudio)throw new Error('素材类型与轨道不匹配')
+      if(l.start<end-1e-6)throw new Error('同轨片段不能重叠，请调整时间或选择另一轨')
+      end=l.start+l.to-l.from
+    }
   }
   return project
 }
 
 export const commands = {
+  insert_layer:z.object({assetId:id,track:z.enum(layerTracks),start:seconds}),
+  edit_layer:layerSchema.omit({assetId:true,id:true}).partial().extend({id}),
+  delete_layer:z.object({id}), split_layer:z.object({id,time:seconds}),
   glossary_rule:z.object({from:z.string().trim().min(1).max(60),to:z.string().trim().max(60)}),
   apply_glossary:z.object({}),
   correct_caption: z.object({ assetId: id, line: z.number().int().min(0), expected: z.string(), text: z.string().trim().min(1).max(6000) }),
@@ -136,7 +158,7 @@ export const commands = {
 export type CommandName = keyof typeof commands
 
 const editableTrack: Record<CommandName, Track> = {
-  glossary_rule:'captions',apply_glossary:'captions',correct_caption: 'captions', insert_clip: 'video', split_clip: 'video', edit_clip: 'video', delete_clip: 'video', move_clip: 'video',
+  insert_layer:'v2',edit_layer:'v2',delete_layer:'v2',split_layer:'v2',glossary_rule:'captions',apply_glossary:'captions',correct_caption: 'captions', insert_clip: 'video', split_clip: 'video', edit_clip: 'video', delete_clip: 'video', move_clip: 'video',
   add_effect: 'effects', edit_effect: 'effects', delete_effect: 'effects',
   add_sound: 'sound', edit_sound: 'sound', delete_sound: 'sound', set_captions: 'captions',
 }
@@ -148,9 +170,27 @@ function indexOf(items: { id: string }[], id: string) {
 }
 
 export function applyCommand(project: Project, name: CommandName, input: unknown): Project {
-  if (project.locked.includes(editableTrack[name])) throw new Error('该轨道已锁定')
+  const layerAction=name.endsWith('_layer')
+  const existing=layerAction && name!=='insert_layer' ? (project.layers??[]).find(l=>l.id===commands.delete_layer.parse(input).id):undefined
+  if(layerAction && name!=='insert_layer' && !existing)throw new Error('找不到轨道片段')
+  const track=name==='insert_layer'?commands.insert_layer.parse(input).track:existing?.track??editableTrack[name]
+  if(name==='edit_layer' && project.locked.includes(commands.edit_layer.parse(input).track??track))throw new Error('目标轨道已锁定')
+  if (project.locked.includes(track)) throw new Error('该轨道已锁定')
   const next = structuredClone(project)
   switch (name) {
+    case 'insert_layer':{
+      const d=commands.insert_layer.parse(input),a=next.assets[indexOf(next.assets,d.assetId)]
+      ;(next.layers??=[]).push({...d,id:crypto.randomUUID(),from:0,to:a.duration,x:.63,y:.06,scale:.32,volume:d.track.startsWith('v')?0:1})
+      break
+    }
+    case 'edit_layer':{Object.assign(next.layers![indexOf(next.layers!,existing!.id)],commands.edit_layer.parse(input));break}
+    case 'delete_layer':{next.layers!.splice(indexOf(next.layers!,existing!.id),1);break}
+    case 'split_layer':{
+      const l=next.layers![indexOf(next.layers!,existing!.id)],cut=frame(commands.split_layer.parse(input).time)
+      const source=l.from+cut-l.start
+      if(source-l.from<1/fps-1e-6||l.to-source<1/fps-1e-6)throw new Error('请在片段内切分')
+      next.layers!.push({...l,id:crypto.randomUUID(),start:cut,from:source});l.to=source;break
+    }
     case 'glossary_rule': {
       const rule=commands.glossary_rule.parse(input)
       next.glossary=(next.glossary??[]).filter(r=>r.from!==rule.from)

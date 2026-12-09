@@ -5,6 +5,17 @@ import { canvasSize, clipAt, clamp, cueLength, fps, projectDuration, timelineTra
 import { overlaySvg } from '../shared/overlay'
 import { timecode } from './format'
 
+function LayerPlayer({layer,time,playing}:{layer:import('../shared/project').Layer;time:number;playing:boolean}){
+  const ref=useRef<HTMLVideoElement>(null),pos=layer.from+time-layer.start
+  const sync=()=>{const el=ref.current;if(!el||!el.readyState)return
+    el.volume=layer.volume;if(Math.abs(el.currentTime-pos)>(playing?.15:.014))el.currentTime=Math.max(0,pos)
+    if(playing&&el.paused)void el.play().catch(()=>{});else if(!playing&&!el.paused)el.pause()
+  }
+  useEffect(sync,[time,playing,layer])
+  return <video ref={ref} playsInline preload="auto" onLoadedMetadata={sync} onCanPlay={sync} src={`framecut-media://asset/${layer.assetId}`} style={layer.track.startsWith('a')?{display:'none'}:{
+    left:Math.min(layer.x,1-layer.scale)*100+'%',top:Math.min(layer.y,1-layer.scale)*100+'%',width:layer.scale*100+'%',height:layer.scale*100+'%',background:'black'}}/>
+}
+
 export function Preview(props: {
   project: Project; time: number; playing: boolean; seek: (time: number) => void;
   setPlaying: (playing: boolean) => void; knownProxies: Record<string, number>; proxy: (id: string) => void;
@@ -71,8 +82,9 @@ export function Preview(props: {
       <div className={`screen ${width < height ? 'portrait' : ''}`} ref={screen} style={{ '--ratio': width / height } as React.CSSProperties}>
         {src && <video style={{filter:looks[current?.look ?? 'original'][1],transform:current?`scale(${zoomAt(current,Math.round((frameTime-current.start)*fps))})`:undefined}} src={src} key={src} ref={video} playsInline preload="auto"
           onLoadedMetadata={ensureFrame} onCanPlay={ensureFrame} onError={() => setFailed(src)}/>}
-        {current && <div className="preview-overlay" aria-hidden="true" dangerouslySetInnerHTML={{ __html: overlaySvg(project, captions, frameTime) }}/>}
-        {!current && <div className="empty-screen"><div className="empty-icon"><Clapperboard size={30} strokeWidth={1.5}/></div>
+        {(project.layers??[]).filter(l=>time>=l.start&&time<l.start+l.to-l.from).sort((a,b)=>a.track.localeCompare(b.track)).map(l=><LayerPlayer key={l.id} layer={l} time={time} playing={playing}/>)}
+        {duration>0 && <div className="preview-overlay" aria-hidden="true" dangerouslySetInnerHTML={{ __html: overlaySvg(project, captions, frameTime) }}/>}
+        {!duration && <div className="empty-screen"><div className="empty-icon"><Clapperboard size={30} strokeWidth={1.5}/></div>
           <strong>从一段视频开始</strong><span>导入素材并加入时间线</span></div>}
         {activeFailure && asset && <div className="empty-screen"><strong>当前素材无法预览</strong><button className="btn" onClick={() => props.proxy(asset.id)}>生成兼容预览</button></div>}
       </div>

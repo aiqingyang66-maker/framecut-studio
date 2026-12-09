@@ -24,6 +24,7 @@ export function Inspector(props: {
   const clip = selection?.track === 'video' ? clipLayout(project).find((item) => item.id === selection.id) : undefined
   const asset = project.assets.find((item) => item.id === clip?.assetId)
   const effect = selection?.track === 'effects' ? project.effects.find((item) => item.id === selection.id) : undefined
+  const layer=project.layers?.find(l=>l.id===selection?.id)
   const sound = selection?.track === 'sound' ? project.sounds.find((item) => item.id === selection.id) : undefined
   return <section className="inspector" aria-label="属性面板">
     <header className="panel-bar"><span><SlidersHorizontal size={15}/> 属性</span><ChevronDown size={14}/></header>
@@ -35,6 +36,9 @@ export function Inspector(props: {
         <input className="switch-input" type="checkbox" checked={project.captions} onChange={(e) => command('set_captions', { enabled: e.target.checked })}/>
       </label>
     </fieldset>
+    {layer&&<fieldset key={layer.id} disabled={props.busy||project.locked.includes(layer.track)} className="properties"><h3>{layer.track.toUpperCase()} · {project.assets.find(a=>a.id===layer.assetId)?.name}</h3>
+      {([['时间线起点','start',0,86400],['源入点','from',0,layer.to],['源出点','to',layer.from,project.assets.find(a=>a.id===layer.assetId)!.duration],['音量','volume',0,1],...(layer.track.startsWith('v')?[['画面比例','scale',.05,1],['横向位置','x',0,1],['纵向位置','y',0,1]]:[])] as [string,'start'|'from'|'to'|'volume'|'scale'|'x'|'y',number,number][]).map(([label,key,min,max])=><NumberField key={key} label={label} value={layer[key]} min={min} max={max} update={v=>command('edit_layer',{id:layer.id,[key]:v})}/>)}
+    </fieldset>}
     {clip && asset && <fieldset disabled={props.busy || project.locked.includes('video')} className="properties" key={clip.id}>
       <h3 title={asset.name}><Film size={14}/> {asset.name}</h3>
       <div className="property-range">{timecode(clip.start)} – {timecode(clip.end)}</div>
@@ -81,6 +85,6 @@ export function Inspector(props: {
       <NumberField label="开始（秒）" value={sound.start} update={(start) => command('edit_sound', { id: sound.id, start })}/>
       <NumberField label="音量" value={sound.volume} max={1} step={0.05} update={(volume) => command('edit_sound', { id: sound.id, volume })}/>
     </fieldset>}
-    {!clip && !effect && !sound && <div className="inspector-empty">选中时间线上的元素以编辑属性</div>}
+    {!layer && !clip && !effect && !sound && <div className="inspector-empty">选中时间线上的元素以编辑属性</div>}
   </section>
 }
