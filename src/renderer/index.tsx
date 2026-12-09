@@ -7,7 +7,7 @@ import {
 } from 'lucide-react'
 import type { Bridge, Selection } from '../shared/bridge'
 import {
-  applyCommand, clamp, clipAt, clipLayout, frame, fps, freshProject, projectDuration, readProject,
+  looks, applyCommand, clamp, clipAt, clipLayout, frame, fps, freshProject, projectDuration, readProject,
   type Asset, type CommandName, type Project, type Track,
 } from '../shared/project'
 import { Inspector } from './Inspector'
@@ -29,6 +29,9 @@ const prettyError = (error: unknown) => (error instanceof Error ? error.message 
 function App() {
   const [history, setHistory] = useState<History>({ present: initial, past: [], future: [] })
   const project = history.present
+  const [tab,setTab]=useState('AI 助手')
+  const [refs,setRefs]=useState<{name:string,url:string}[]>([])
+  const [info,setInfo]=useState('')
   const [saved, setSaved] = useState<Project>(initial)
   const [filename, setFilename] = useState('')
   const [assetId, setAssetId] = useState<string>()
@@ -143,7 +146,7 @@ function App() {
     setProxies({})
     setSelection(null)
     setAssetId(value.assets[0]?.id)
-    setChat([])
+    setChat([]); setRefs([]);setTab('AI 助手')
   }
   const confirmReplace = () => !dirty || window.confirm('当前工程有未保存的修改。要放弃这些修改吗？')
   const newProject = () => {
@@ -291,10 +294,16 @@ function App() {
     return () => window.removeEventListener('keydown', listener)
   })
 
+  const tabs=['AI 助手','素材','参考','转场','滤镜']
+  async function addRef(file?:File){
+    if(!file)return
+    if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>8*1024*1024||refs.length>=6){setNotice({text:'最多 6 张 PNG/JPEG/WebP，每张不超过 8 MB',error:true});return}
+    const reader=new FileReader();reader.onload=()=>setRefs(old=>[...old,{name:file.name,url:String(reader.result)}].slice(0,6));reader.readAsDataURL(file)
+  }
   return <main className="app">
     <header className="topbar">
       <div className="brand"><div className="brand-mark"><Clapperboard size={19}/></div><span>FrameCut <b>Studio</b></span></div>
-      <div className="top-separator"/>
+      <button className="icon-btn" title="工程菜单" onClick={()=>setInfo("工程菜单")}>☰</button>
       <input className="project-title" aria-label="工程名称" key={project.title} defaultValue={project.title}
         maxLength={120} disabled={Boolean(busy)} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }}
         onBlur={(e) => {
@@ -303,23 +312,40 @@ function App() {
           else e.currentTarget.value = project.title
         }}/>
       {dirty && <i className="dirty-dot" title="未保存"/>}
-      <div className="top-spacer"/>
+      <button className="icon-btn" title="新工程" disabled={!!busy} onClick={newProject}>＋</button><div className="top-spacer"/>
       <div className="file-actions">
-        <button className="icon-btn" title="新建工程" disabled={Boolean(busy)} onClick={newProject}><FilePlus2 size={17}/></button>
-        <button className="icon-btn" title="打开工程" disabled={Boolean(busy)} onClick={open}><FolderOpen size={17}/></button>
-        <button className="icon-btn" title="保存工程（Ctrl+S）" disabled={Boolean(busy)} onClick={() => save()}><Save size={16}/></button>
-        <span className="tool-divider"/>
         <button className="icon-btn" title="撤销（Ctrl+Z）" disabled={Boolean(busy) || !history.past.length} onClick={() => historyStep(false)}><Undo2 size={17}/></button>
         <button className="icon-btn" title="重做（Ctrl+Y）" disabled={Boolean(busy) || !history.future.length} onClick={() => historyStep(true)}><Redo2 size={17}/></button>
         <span className="tool-divider"/>
+        {['历史','版本','报告','任务'].map(n=><button className="header-chip" key={n} onClick={()=>setInfo(n)}>{n}{n==='历史'?' '+history.past.length:n==='任务'?' '+Number(!!busy):''}</button>)}
+        <button className="account-pill" onClick={()=>setShowSettings(true)}>◉　本地工作区</button>
+        <button className="header-chip" title="使用帮助" onClick={()=>setInfo('使用帮助')}>?</button>
         <button className="icon-btn" title="设置" disabled={Boolean(busy)} onClick={() => setShowSettings(true)}><Settings2 size={17}/></button>
       </div>
       <button className="btn primary export-btn" disabled={Boolean(busy) || !duration} onClick={exportFile}><ArrowDownToLine size={16}/> 导出</button>
     </header>
 
     <div className="workspace">
-      <aside className="left-rail">
-        <section className="media-library" aria-label="素材库">
+      <aside className="left-rail"><nav className="rail-tabs" aria-label="素材与助手">{tabs.map(n=><button aria-pressed={tab===n} className={tab===n?'active':''} key={n} onClick={()=>setTab(n)}>{n}{n==='素材'?' '+project.assets.length:n==='参考'?' '+refs.length:''}</button>)}</nav>
+        {tab==='AI 助手' &&       <section className="assistant" aria-label="AI 剪辑助手">
+        <div className="messages">
+          {!chat.length && <div className="chat-empty">
+            <small>FrameCut AI</small><p>你好，我是 FrameCut 的 AI 助手。</p><p>可以直接描述你想怎么剪。选中图层或片段后，我会优先处理选中的部分。</p>
+          </div>}
+          {chat.map((message, index) => <div key={index} className={`message message-${message.role}`}>{message.content}</div>)}
+          {busy === 'ai' && <div className="ai-progress"><span className="status-dot"/>{jobStatus}</div>}
+          <div ref={bottom}/>
+        </div>
+        {selection && <div className="context-strip"><span className="status-dot"/>当前选中{selection.track === 'video' ? '视频片段' : selection.track === 'effects' ? '包装图层' : '音效'}</div>}
+        <form className="composer" onSubmit={submit}>
+          <textarea value={prompt} maxLength={8000} onChange={(e) => setPrompt(e.target.value)} placeholder="描述你想要的剪辑效果…"
+            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() } }}/>
+          <div className="composer-footer"><button type="button" className="btn" disabled={!!busy} onClick={importVideo}>↑ 上传素材</button>{busy === 'ai'
+            ? <button type="button" className="submit-btn" title="停止 AI 任务" onClick={() => void api.cancel('ai')}><Square size={15}/></button>
+            : <button className="submit-btn" title="发送" disabled={!prompt.trim() || Boolean(busy)}>发送</button>}</div>
+        </form>
+      </section>}
+        {tab==='素材' &&         <section className="media-library" aria-label="素材库">
           <header className="panel-bar"><span><Film size={15}/> 素材库</span><ChevronDown size={14}/></header>
           <div className="media-tools"><button className="btn import-btn" disabled={Boolean(busy)} onClick={importVideo}><Plus size={16}/> 导入视频</button></div>
           <div className="assets">
@@ -337,9 +363,12 @@ function App() {
               <option value="" disabled>处理素材…</option>{processModes.map(m=><option key={m} value={m} disabled={!selectedAsset.hasAudio && ['normalize','denoise','voice'].includes(m)}>{processLabels[m]}</option>)}</select>
             <button className="icon-btn" title="重新链接原视频" disabled={Boolean(busy)} onClick={relink}><Link size={15}/></button>
           </div>}
-        </section>
-        <Inspector project={project} selection={selection} busy={Boolean(busy)} command={command}
-          aspect={(aspect) => { if (!active.current) commit({ ...project, aspect }) }}/>
+        </section>}
+        {tab==='参考' && <div className="rail-content"><label className="ref-add">＋ 添加美术包装参考<input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={e=>void addRef(e.target.files?.[0])}/></label><p>本次会话的参考图板，不会上传给模型或写入工程。</p>{refs.map((r,i)=><article key={i}><img src={r.url} alt={r.name}/><button className="btn" onClick={()=>setRefs(refs.filter((_,j)=>j!==i))}>移除 {r.name}</button></article>)}</div>}
+        {tab==='转场' && <div className="rail-content"><h3>片段转场</h3><p>相邻视频片段默认直接切换。叠化、划像暂未接入渲染引擎。</p></div>}
+        {tab==='滤镜' && <div className="rail-content"><h3>调色滤镜</h3><p>选中时间线中的视频片段以应用。</p>{Object.entries(looks).map(([id,[name]])=><button className="btn" disabled={!clip||!!busy||project.locked.includes('video')} key={id} onClick={()=>clip&&command('edit_clip',{id:clip.id,look:id})}>{name}</button>)}</div>}
+
+
       </aside>
 
       <div className="center">
@@ -351,44 +380,23 @@ function App() {
           <span className="stage-spacer"/>
           <span>{project.clips.length} 个片段</span>
         </div>
-        <Timeline project={project} selection={selection} time={time} busy={Boolean(busy)} seek={(next) => { setPlaying(false); seek(next) }}
-          select={setSelection} toggleLock={toggleLock} split={split} remove={remove} move={place}/>
+
       </div>
 
-      <section className="assistant" aria-label="AI 剪辑助手">
-        <header className="panel-bar"><span><Sparkles size={16}/> AI 剪辑</span><button className="ai-state" title="配置模型" disabled={Boolean(busy)} onClick={() => setShowSettings(true)}>
-          <i className={configured ? 'online' : ''}/>{configured ? '已配置' : '配置模型'}
-        </button></header>
-        <div className="messages">
-          {!chat.length && <div className="chat-empty">
-            <div className="assistant-icon"><Sparkles size={23} strokeWidth={1.6}/></div>
-            <h2>想怎么剪？</h2>
-            <p>选中一段视频，用文字告诉 AI 要怎么改。</p>
-            <div className="prompt-suggestions">
-              {['给选中的片段加一个弹出的花字', '读一下台词，找个地方加综艺音效', '把选中的这段视频调成 1.25 倍速'].map((value) =>
-                <button key={value} onClick={() => setPrompt(value)}>{value}</button>)}
-            </div>
-          </div>}
-          {chat.map((message, index) => <div key={index} className={`message message-${message.role}`}>{message.content}</div>)}
-          {busy === 'ai' && <div className="ai-progress"><span className="status-dot"/>{jobStatus}</div>}
-          <div ref={bottom}/>
-        </div>
-        {selection && <div className="context-strip"><span className="status-dot"/>当前选中{selection.track === 'video' ? '视频片段' : selection.track === 'effects' ? '包装图层' : '音效'}</div>}
-        <form className="composer" onSubmit={submit}>
-          <textarea value={prompt} maxLength={8000} onChange={(e) => setPrompt(e.target.value)} placeholder="描述你想要的剪辑效果…"
-            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() } }}/>
-          <div className="composer-footer"><span>Enter 发送</span>{busy === 'ai'
-            ? <button type="button" className="submit-btn" title="停止 AI 任务" onClick={() => void api.cancel('ai')}><Square size={15}/></button>
-            : <button className="submit-btn" title="发送" disabled={!prompt.trim() || Boolean(busy)}><Send size={15}/></button>}</div>
-        </form>
-      </section>
+
+      <aside className="project-rail"><h3>工程</h3><div className="project-summary"><strong>{project.title}</strong><p>时长 {timecode(duration)} · {project.effects.length} 个画面图层 · {project.sounds.length} 个音效</p><button className="btn" disabled={!selectedAsset||!!busy} onClick={()=>subtitles(true)}>重新识别台词</button></div>        <Inspector project={project} selection={selection} busy={Boolean(busy)} command={command}
+          aspect={(aspect) => { if (!active.current) commit({ ...project, aspect }) }}/></aside>
     </div>
 
+    <div className="full-timeline">        <Timeline project={project} selection={selection} time={time} busy={Boolean(busy)} seek={(next) => { setPlaying(false); seek(next) }}
+          select={setSelection} toggleLock={toggleLock} split={split} remove={remove} move={place}/></div>
     <footer className="statusbar">
       <span><i className={busy ? 'working' : ''}/>{jobStatus || (dirty ? '未保存' : (filename || '本地工程'))}</span>
       {(busy === 'export' || busy === 'transcribe' || busy === 'derive') && <button className="stop-link" onClick={() => void api.cancel(busy)}>停止任务</button>}
       <span className="foot-right">Windows 桌面版 · v0.1.0</span>
     </footer>
+    {info && <div className="modal-backdrop" onClick={()=>setInfo('')}><section role="dialog" aria-label={info} className="quick-panel" onClick={e=>e.stopPropagation()}><header><strong>{info}</strong><button className="icon-btn" onClick={()=>setInfo('')}>×</button></header>
+      {info==='工程菜单'?<div>{[['新建',newProject],['打开',open],['保存',()=>save()],['另存为',()=>save(true)]].map(([n,fn])=><button key={String(n)} disabled={!!busy} className="btn" onClick={()=>{setInfo('');(fn as ()=>void)()}}>{String(n)}</button>)}</div>:<p>{info==='历史'?'可撤销 '+history.past.length+' 步，可重做 '+history.future.length+' 步。':info==='版本'?'FrameCut Studio · v0.1.0':info==='任务'?jobStatus||'当前没有运行中的任务。':info==='报告'?`工程包含 ${project.assets.length} 个素材、${project.clips.length} 个视频片段；时长 ${timecode(duration)}。`:'从素材标签导入视频，再点击加号放入时间线。选中片段可编辑属性或让 AI 协助。'}</p>}</section></div>}
     {notice && <div role={notice.error ? 'alert' : 'status'} className={`toast ${notice.error ? 'error' : ''}`}>{notice.error ? <CircleAlert size={17}/> : <Check size={17}/>}<span>{notice.text}</span></div>}
     {showSettings && <Settings api={api} onClose={() => setShowSettings(false)} onSaved={() => {
       setShowSettings(false); refreshSettings(); setNotice({ text: '设置已保存' })
