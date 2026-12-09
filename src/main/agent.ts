@@ -12,9 +12,11 @@ const readFrame = z.object({ time: z.number().min(0) })
 
 const descriptions = {
   insert_clip: '把工程素材按ID追加到主轨，从search_assets获取ID。',
+  glossary_rule:'添加工程专名规则；from为原台词写法，to为正确写法，空字符串删除规则。',
+  apply_glossary:'用已保存的规则校对整个工程的转录，仅在用户要求全工程校对时使用。',
   correct_caption: '校对素材台词，传search_assets给出的assetId、line、原文expected和替换全文text。所有引用该素材的片段同步更新，时间不变。',
   split_clip: '按成片时间分割视频片段。id 为视频片段标识。',
-  edit_clip: '编辑视频片段的原素材入点 from 和出点 to（秒）、速度 speed 或音量 volume。可设置look为original/mono/vivid/muted。只传需要修改的字段。',
+  edit_clip: '编辑视频片段的原素材入点 from 和出点 to（秒）、速度 speed 或音量 volume。可设置look为original/mono/vivid/muted。可设入场transition=cut/black/white及总时长transitionSeconds(0.1至3秒)，或zoomStart/zoomEnd(1至3倍)实现中心推拉。只传需要修改的字段。',
   delete_clip: '从主轨移除视频片段。',
   move_clip: '将视频片段前移或后移一个位置。',
   add_effect: '添加可编辑包装图层。start/duration 是成片秒数，x/y 为画面百分比（0~1，原点左上），color 为 #RRGGBB，size 为像素。形状 text 花字、badge 卡片、arrow 箭头。',
@@ -39,7 +41,7 @@ function summarize(project: Project, context: AiContext) {
   }
   return {
     time: context.time, selection: context.selection, duration: projectDuration(project),
-    aspect: project.aspect, locked: project.locked, captions: project.captions,
+    glossary:project.glossary??[], aspect: project.aspect, locked: project.locked, captions: project.captions,
     clips: trimmed(clipLayout(project)), effects: trimmed(project.effects), sounds: trimmed(project.sounds),
   }
 }

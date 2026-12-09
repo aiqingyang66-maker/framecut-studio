@@ -1,4 +1,4 @@
-import { canvasSize, clamp, type Effect, type Project, type Transcript } from './project'
+import { clipLayout, fps, canvasSize, clamp, type Effect, type Project, type Transcript } from './project'
 
 function escapeXml(text: string) {
   return text.replace(/[\u0000-\u001f\ufffe\uffff]/gu, ' ').replace(/[&<>"']/g, (char) =>
@@ -66,6 +66,18 @@ export function overlaySvg(project: Project, transcript: Transcript[], time: num
   const shapes = project.effects
     .filter((effect) => time >= effect.start && time < effect.start + effect.duration)
     .map((effect) => renderEffect(effect, time - effect.start, width, height))
+  if(project.clips.some(c=>c.transition && c.transition!=='cut')){
+    const clips=clipLayout(project), i=clips.findIndex(c=>time>=c.start && time<c.end)
+    if(i>=0){
+      const c=clips[i],next=clips[i+1], local=Math.floor((time-c.start)*fps+1e-6)
+      const tint=(kind:string|undefined,alpha:number)=>{
+        if(kind && kind!=='cut' && alpha>0) shapes.unshift(`<rect width="100%" height="100%" fill="${kind==='black'?'#000':'#fff'}" opacity="${Math.min(1,alpha)}"/>`)
+      }
+      const span=(seconds:number|undefined)=>Math.max(1,Math.min(Math.floor(c.frames/2),Math.round((seconds??.6)*fps/2)))
+      tint(c.transition,1-local/span(c.transitionSeconds))
+      if(next)tint(next.transition,1-(c.frames-local)/span(next.transitionSeconds))
+    }
+  }
   const caption = project.captions && transcript.find((line) => time >= line.start && time < line.end)
   if (caption) {
     const size = width < height ? 40 : 42

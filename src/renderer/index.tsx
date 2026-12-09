@@ -7,7 +7,7 @@ import {
 } from 'lucide-react'
 import type { Bridge, Selection } from '../shared/bridge'
 import {
-  looks, applyCommand, clamp, clipAt, clipLayout, frame, fps, freshProject, projectDuration, readProject,
+  transitions, looks, applyCommand, clamp, clipAt, clipLayout, frame, fps, freshProject, projectDuration, readProject,
   type Asset, type CommandName, type Project, type Track,
 } from '../shared/project'
 import { Inspector } from './Inspector'
@@ -31,6 +31,7 @@ function App() {
   const project = history.present
   const [tab,setTab]=useState('AI 助手')
   const [refs,setRefs]=useState<{name:string,url:string}[]>([])
+  const [spelling,setSpelling]=useState(''),[canonical,setCanonical]=useState('')
   const [info,setInfo]=useState('')
   const [saved, setSaved] = useState<Project>(initial)
   const [filename, setFilename] = useState('')
@@ -146,7 +147,7 @@ function App() {
     setProxies({})
     setSelection(null)
     setAssetId(value.assets[0]?.id)
-    setChat([]); setRefs([]);setTab('AI 助手')
+    setChat([]); setRefs([]);setSpelling('');setCanonical('');setTab('AI 助手')
   }
   const confirmReplace = () => !dirty || window.confirm('当前工程有未保存的修改。要放弃这些修改吗？')
   const newProject = () => {
@@ -365,7 +366,7 @@ function App() {
           </div>}
         </section>}
         {tab==='参考' && <div className="rail-content"><label className="ref-add">＋ 添加美术包装参考<input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={e=>void addRef(e.target.files?.[0])}/></label><p>本次会话的参考图板，不会上传给模型或写入工程。</p>{refs.map((r,i)=><article key={i}><img src={r.url} alt={r.name}/><button className="btn" onClick={()=>setRefs(refs.filter((_,j)=>j!==i))}>移除 {r.name}</button></article>)}</div>}
-        {tab==='转场' && <div className="rail-content"><h3>片段转场</h3><p>相邻视频片段默认直接切换。叠化、划像暂未接入渲染引擎。</p></div>}
+        {tab==='转场' && <div className="rail-content"><h3>片段转场</h3><p>选中后一个片段设置入场。前一片段淡出，后一片段淡入；保留原有剪辑时长。</p>{Object.entries(transitions).map(([id,label])=><button className="btn" aria-pressed={(project.clips.find(c=>c.id===clip?.id)?.transition??'cut')===id} key={id} disabled={!clip||!!busy||project.locked.includes('video')} onClick={()=>clip&&command('edit_clip',{id:clip.id,transition:id})}>{label}</button>)}</div>}
         {tab==='滤镜' && <div className="rail-content"><h3>调色滤镜</h3><p>选中时间线中的视频片段以应用。</p>{Object.entries(looks).map(([id,[name]])=><button className="btn" disabled={!clip||!!busy||project.locked.includes('video')} key={id} onClick={()=>clip&&command('edit_clip',{id:clip.id,look:id})}>{name}</button>)}</div>}
 
 
@@ -384,7 +385,12 @@ function App() {
       </div>
 
 
-      <aside className="project-rail"><h3>工程</h3><div className="project-summary"><strong>{project.title}</strong><p>时长 {timecode(duration)} · {project.effects.length} 个画面图层 · {project.sounds.length} 个音效</p><button className="btn" disabled={!selectedAsset||!!busy} onClick={()=>subtitles(true)}>重新识别台词</button></div>        <Inspector project={project} selection={selection} busy={Boolean(busy)} command={command}
+      <aside className="project-rail"><h3>工程</h3><div className="project-summary"><strong>{project.title}</strong><p>时长 {timecode(duration)} · {project.effects.length} 个画面图层 · {project.sounds.length} 个音效</p><button className="btn" disabled={!selectedAsset||!!busy} onClick={()=>subtitles(true)}>重新识别台词</button></div><fieldset className="project-glossary" disabled={!!busy||project.locked.includes('captions')}><legend>人名 / 节目名校对</legend>
+        {(project.glossary??[]).map(r=><button key={r.from} className="btn" title="移除这条规则" onClick={()=>command('glossary_rule',{from:r.from,to:''})}>{r.from} → {r.to} ×</button>)}
+        <input aria-label="台词原写法" value={spelling} maxLength={60} onChange={e=>setSpelling(e.target.value)} placeholder="台词原写法"/>
+        <input aria-label="正确专名" value={canonical} maxLength={60} onChange={e=>setCanonical(e.target.value)} placeholder="正确专名"/>
+        <button className="btn" disabled={!spelling.trim()||!canonical.trim()||(project.glossary?.length??0)>=100} onClick={()=>{command('glossary_rule',{from:spelling,to:canonical});setSpelling('');setCanonical('')}}>添加规则</button>
+        <button className="btn" disabled={!project.glossary?.length||!project.assets.some(a=>a.transcript.length)} title="修改工程内所有素材的转录，可撤销" onClick={()=>command('apply_glossary',{})}>校对全部台词</button></fieldset>        <Inspector project={project} selection={selection} busy={Boolean(busy)} command={command}
           aspect={(aspect) => { if (!active.current) commit({ ...project, aspect }) }}/></aside>
     </div>
 

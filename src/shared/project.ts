@@ -15,7 +15,11 @@ export const assetSchema = z.object({
   transcript: z.array(transcriptSchema),
 })
 export const looks = { original: ['原色','none','null'], mono: ['黑白','grayscale(1)','hue=s=0'], vivid: ['鲜艳','saturate(1.5)','eq=saturation=1.5'], muted: ['低饱和','saturate(0.5)','eq=saturation=0.5'] } as const
+export const transitions={cut:'直接切换',black:'淡至黑场',white:'淡至白场'} as const
 const clipProps = {
+  transition:z.enum(['cut','black','white']).optional(),
+  transitionSeconds:z.number().min(.1).max(3).optional(),
+  zoomStart:z.number().min(1).max(3).optional(),zoomEnd:z.number().min(1).max(3).optional(),
   look: z.enum(['original','mono','vivid','muted']).optional(),
   from: seconds, to: seconds, speed: z.number().min(0.5).max(2),
   volume: z.number().min(0).max(1),
@@ -37,6 +41,7 @@ export const cueSchema = z.object({ id, ...soundProps })
 export const tracks = ['video', 'effects', 'sound', 'captions'] as const
 export const trackSchema = z.enum(tracks)
 export const projectSchema = z.object({
+  glossary:z.array(z.object({from:z.string().trim().min(1).max(60),to:z.string().trim().min(1).max(60)})).max(100).optional(),
   version: z.literal(1), title: z.string().trim().min(1).max(120),
   aspect: z.enum(['16:9', '9:16']),
   assets: z.array(assetSchema), clips: z.array(clipSchema), effects: z.array(effectSchema),
@@ -89,6 +94,11 @@ export function timelineTranscript(project: Project): Transcript[] {
   )
 }
 
+export function zoomAt(clip:{zoomStart?:number;zoomEnd?:number;frames:number},index:number){
+  const start=clip.zoomStart??1, end=clip.zoomEnd??1
+  return start+(end-start)*clamp(index/Math.max(1,clip.frames-1),0,1)
+}
+
 export function clipAt(project: Project, seconds: number) {
   return clipLayout(project).find((clip) => seconds >= clip.start && seconds < clip.end)
 }
@@ -107,6 +117,8 @@ export function readProject(value: unknown) {
 }
 
 export const commands = {
+  glossary_rule:z.object({from:z.string().trim().min(1).max(60),to:z.string().trim().max(60)}),
+  apply_glossary:z.object({}),
   correct_caption: z.object({ assetId: id, line: z.number().int().min(0), expected: z.string(), text: z.string().trim().min(1).max(6000) }),
   insert_clip: z.object({ assetId: id }),
   split_clip: z.object({ id, time: seconds }),
@@ -124,7 +136,7 @@ export const commands = {
 export type CommandName = keyof typeof commands
 
 const editableTrack: Record<CommandName, Track> = {
-  correct_caption: 'captions', insert_clip: 'video', split_clip: 'video', edit_clip: 'video', delete_clip: 'video', move_clip: 'video',
+  glossary_rule:'captions',apply_glossary:'captions',correct_caption: 'captions', insert_clip: 'video', split_clip: 'video', edit_clip: 'video', delete_clip: 'video', move_clip: 'video',
   add_effect: 'effects', edit_effect: 'effects', delete_effect: 'effects',
   add_sound: 'sound', edit_sound: 'sound', delete_sound: 'sound', set_captions: 'captions',
 }
@@ -139,6 +151,30 @@ export function applyCommand(project: Project, name: CommandName, input: unknown
   if (project.locked.includes(editableTrack[name])) throw new Error('该轨道已锁定')
   const next = structuredClone(project)
   switch (name) {
+    case 'glossary_rule': {
+      const rule=commands.glossary_rule.parse(input)
+      next.glossary=(next.glossary??[]).filter(r=>r.from!==rule.from)
+      if(rule.to) next.glossary.push(rule)
+      break
+    }
+    case 'apply_glossary': {
+      const rules=[...(next.glossary??[])].sort((a,b)=>b.from.length-a.from.length)
+      if(!rules.length) throw new Error('请先添加专名规则')
+      const map=new Map(rules.map(r=>[r.from,r.to]))
+      const pattern=new RegExp(rules.map(r=>r.from.split('').map(ch=>'\\u'+ch.charCodeAt(0).toString(16).padStart(4,'0')).join('')).join('|'),'g')
+      const fix=(v:string)=>v.replace(pattern,m=>map.get(m)!)
+      for(const a of next.assets)for(const line of a.transcript){
+        const text=fix(line.text)
+        if(text===line.text) continue
+        if(line.words){
+          const words=line.words.map(w=>({...w,text:fix(w.text)}))
+          if(words.map(w=>w.text).join('')===text) line.words=words
+          else delete line.words
+        }
+        line.text=text
+      }
+      break
+    }
     case 'correct_caption': {
       const data = commands.correct_caption.parse(input)
       const line = next.assets[indexOf(next.assets, data.assetId)].transcript[data.line]
@@ -162,7 +198,11 @@ export function applyCommand(project: Project, name: CommandName, input: unknown
         throw new Error('请把播放头移到片段内部')
       }
       const original = next.clips[index]
-      next.clips.splice(index, 1, { ...original, to: cut }, { ...original, id: crypto.randomUUID(), from: cut })
+      const splitFrame=Math.round((cut-clip.from)/clip.speed*fps)
+      const moving=original.zoomStart!==undefined||original.zoomEnd!==undefined
+      next.clips.splice(index,1,
+        {...original,to:cut,...(moving?{zoomEnd:zoomAt(clip,splitFrame-1)}:{})},
+        {...original,id:crypto.randomUUID(),from:cut,...(original.transition?{transition:'cut' as const}:{}),...(moving?{zoomStart:zoomAt(clip,splitFrame)}:{})})
       break
     }
     case 'edit_clip': {

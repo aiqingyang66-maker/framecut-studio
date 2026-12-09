@@ -1,6 +1,6 @@
 import { ArrowDown, ArrowUp, Captions, ChevronDown, Film, SlidersHorizontal } from 'lucide-react'
 import type { Selection } from '../shared/bridge'
-import { looks, clipLayout, type CommandName, type Project } from '../shared/project'
+import { transitions, looks, clipLayout, type CommandName, type Project } from '../shared/project'
 import { timecode } from './format'
 
 function NumberField({ label, value, update, min = 0, max, step = 0.01 }: {
@@ -42,6 +42,10 @@ export function Inspector(props: {
       <NumberField label="源出点（秒）" value={clip.to} max={asset.duration} update={(to) => command('edit_clip', { id: clip.id, to })}/>
       <label className="property-row"><span>调色滤镜</span><select value={clip.look ?? 'original'} onChange={e => command('edit_clip',{id:clip.id, look:e.target.value})}>
         {Object.entries(looks).map(([key,[name]]) => <option key={key} value={key}>{name}</option>)}</select></label>
+      <label className="property-row"><span>入场转场</span><select value={clip.transition??'cut'} onChange={e=>command('edit_clip',{id:clip.id,transition:e.target.value})}>{Object.entries(transitions).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
+      {clip.transition&&clip.transition!=='cut'&&<NumberField label="转场时长（秒）" value={clip.transitionSeconds??.6} min={.1} max={3} step={.1} update={transitionSeconds=>command('edit_clip',{id:clip.id,transitionSeconds})}/>}
+      <NumberField label="镜头起始倍率" value={clip.zoomStart??1} min={1} max={3} step={.05} update={zoomStart=>command('edit_clip',{id:clip.id,zoomStart})}/>
+      <NumberField label="镜头结束倍率" value={clip.zoomEnd??1} min={1} max={3} step={.05} update={zoomEnd=>command('edit_clip',{id:clip.id,zoomEnd})}/>
       <NumberField label="速度" value={clip.speed} min={0.5} max={2} step={0.1} update={(speed) => command('edit_clip', { id: clip.id, speed })}/>
       <NumberField label="音量" value={clip.volume} max={1} step={0.05} update={(volume) => command('edit_clip', { id: clip.id, volume })}/>
       <div className="property-actions">

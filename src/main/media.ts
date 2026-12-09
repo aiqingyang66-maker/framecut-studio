@@ -6,7 +6,7 @@ import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
 import { Resvg } from '@resvg/resvg-js'
 import { overlaySvg } from '../shared/overlay'
-import { looks, canvasSize, clipLayout, cueLength, fps, projectDuration, timelineTranscript, type Asset, type Project } from '../shared/project'
+import { zoomAt, looks, canvasSize, clipLayout, cueLength, fps, projectDuration, timelineTranscript, type Asset, type Project } from '../shared/project'
 
 const runFile = promisify(execFile)
 const videoExtensions = new Set(['.mp4', '.mov', '.mkv', '.webm', '.m4v', '.avi', '.mts'])
@@ -100,6 +100,13 @@ export async function makeSounds(directory: string) {
   }
 }
 
+function cameraFilter(c:ReturnType<typeof clipLayout>[number],width:number,height:number,at?:number){
+  const a=c.zoomStart??1,b=c.zoomEnd??1
+  if(a===1&&b===1)return 'null'
+  const z=at===undefined?`${a}+(${b}-${a})*on/${Math.max(1,c.frames-1)}`:String(zoomAt(c,at))
+  return `zoompan=z='${z}':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s=${width}x${height}:fps=${fps}`
+}
+
 export async function exportMovie(
   project: Project, output: string, soundsDirectory: string, signal: AbortSignal, progress: (fraction: number) => void,
 ) {
@@ -109,7 +116,7 @@ export async function exportMovie(
   const transcript = timelineTranscript(project)
   const duration = projectDuration(project)
   const total = Math.round(duration * fps)
-  const overlays = project.effects.some((effect) => effect.start < duration) || (project.captions && transcript.length > 0)
+  const overlays = clips.some(c=>c.transition && c.transition!=='cut') || project.effects.some((effect) => effect.start < duration) || (project.captions && transcript.length > 0)
   const assets = new Map(project.assets.map((asset) => [asset.id, asset]))
   const cues = project.sounds.filter((cue) => cue.volume > 0 && cue.start < duration)
   const workspace = await mkdtemp(join(tmpdir(), 'framecut-render-'))
@@ -126,7 +133,7 @@ export async function exportMovie(
       const clipTime = clip.frames / fps
       args.push('-ss', clip.from.toFixed(6), '-t', (clip.to - clip.from).toFixed(6), '-protocol_whitelist', 'file', '-i', asset.path)
       filters.push(
-        `[${input}:v:0]setpts=(PTS-STARTPTS)/${clip.speed},fps=${fps},scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,tpad=stop_mode=clone:stop_duration=1,trim=end_frame=${clip.frames},${looks[clip.look ?? 'original'][2]},format=yuv420p[v${index}]`,
+        `[${input}:v:0]setpts=(PTS-STARTPTS)/${clip.speed},fps=${fps},scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,tpad=stop_mode=clone:stop_duration=1,trim=end_frame=${clip.frames},${looks[clip.look ?? 'original'][2]},${cameraFilter(clip,width,height)},format=yuv420p[v${index}]`,
       )
       filters.push(asset.hasAudio
         ? `[${input}:a:0]asetpts=PTS-STARTPTS,atempo=${clip.speed},aresample=48000,aformat=channel_layouts=stereo,volume=${clip.volume},apad,atrim=duration=${clipTime}[a${index}]`
@@ -265,13 +272,14 @@ export async function scanAudio(path:string,from:number,duration:number,signal:A
 }
 
 export async function compositionFrame(project:Project,time:number,signal:AbortSignal){
+  time=Math.floor(time*fps+1e-6)/fps
   const clip=clipLayout(project).find(c=>time>=c.start && time<c.end)
   if(!clip) throw new Error('此时点无视频')
   const a=project.assets.find(a=>a.id===clip.assetId)!
   const {width,height}=canvasSize(project)
   const sec=Math.min(clip.to-.001,clip.from+(time-clip.start)*clip.speed)
   const {stdout}=await mediaTool('ffmpeg',['-v','error','-nostdin','-ss',String(Math.max(0,sec)),'-protocol_whitelist','file','-i',a.path,'-map','0:v:0','-frames:v','1','-vf',
-    `scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,${looks[clip.look??'original'][2]}`,'-f','image2pipe','-vcodec','mjpeg','-'],30000,signal)
+    `scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,${looks[clip.look??'original'][2]},${cameraFilter(clip,width,height,Math.round((time-clip.start)*fps))}`,'-f','image2pipe','-vcodec','mjpeg','-'],30000,signal)
   if(!stdout.length) throw new Error('未提取到成片画面')
   const svg=overlaySvg(project,timelineTranscript(project),time).replace(/(<svg[^>]*>)/, `$1<image href="data:image/jpeg;base64,${stdout.toString('base64')}" width="${width}" height="${height}"/>`)
   return 'data:image/png;base64,'+new Resvg(svg,{fitTo:{mode:'width',value:Math.min(640,width)},font:{defaultFontFamily:'Microsoft YaHei'}}).render().asPng().toString('base64')
